@@ -393,6 +393,10 @@ private:
     float accX_ = 0.0f;
     float accY_ = 0.0f;
     std::chrono::steady_clock::time_point lastAccResetTime_ = std::chrono::steady_clock::now();
+
+    // EMA target filter for smooth tracking (reduces detection jitter)
+    std::optional<cv::Point2f> emaTarget_;
+    std::chrono::steady_clock::time_point lastEmaTime_ = std::chrono::steady_clock::now();
     bool axisCallbackInstalled_ = false;
     std::optional<cv::Rect> lastTargetBbox_;
     std::chrono::steady_clock::time_point lastTargetTime_;
@@ -427,6 +431,9 @@ private:
 
     // ========== ABCurves Humanization =========
     abcurves::ABCurvesRenderer dodgeRenderer_;
+    abcurves::ABCurvesRenderer aimRenderer_;
+    bool aimRendererInitialized_ = false;
+    bool aimEventStarted_ = false;
 
     // ========== Axis History (1-second rolling window) =========
     std::deque<Kmbox::AxisState> axisHistory_;

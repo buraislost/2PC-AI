@@ -131,6 +131,15 @@ void LogicManager::SetConfig(const config::RemoteConfig& config) {
             }
         }
 
+        if (config.abcurves.enabled && !aimRendererInitialized_) {
+            if (aimRenderer_.Init(config.abcurves.blob_path)) {
+                aimRendererInitialized_ = true;
+                logger_.info("Aim ABCurves renderer initialized from {}", config.abcurves.blob_path);
+            } else {
+                logger_.warn("Failed to init aim ABCurves renderer from {}", config.abcurves.blob_path);
+            }
+        }
+
         // Set class IDs for aim point calculation
         SetClassIds(config.mode.model.name);
 
@@ -296,7 +305,23 @@ void LogicManager::ProcessTarget(const cv::Point& targetPoint) {
 
     if (IsFlickKeyDown()) { HandleTrigger(); }
 
-    std::optional<MovePoint> aimPoint = CalculateCoordinates(targetPoint, aimBase, recoilOffset);
+    // EMA filter on target position for smooth tracking (reduces detection jitter)
+    cv::Point2f smoothedTarget(static_cast<float>(targetPoint.x), static_cast<float>(targetPoint.y));
+    auto now = std::chrono::steady_clock::now();
+    float dtMs = std::chrono::duration<float, std::milli>(now - lastEmaTime_).count();
+    lastEmaTime_ = now;
+
+    if (emaTarget_.has_value() && dtMs < 200.0f) {
+        // Adaptive alpha: faster convergence for large jumps, smoother for small movements
+        float dist = std::sqrt(std::pow(smoothedTarget.x - emaTarget_->x, 2.0f) +
+                               std::pow(smoothedTarget.y - emaTarget_->y, 2.0f));
+        float alpha = std::clamp(0.3f + dist * 0.02f, 0.3f, 0.95f);
+        smoothedTarget.x = emaTarget_->x + alpha * (smoothedTarget.x - emaTarget_->x);
+        smoothedTarget.y = emaTarget_->y + alpha * (smoothedTarget.y - emaTarget_->y);
+    }
+    emaTarget_ = smoothedTarget;
+
+    std::optional<MovePoint> aimPoint = CalculateCoordinates(smoothedTarget, aimBase, recoilOffset);
 
     if (aimPoint.has_value()) {
         MovePoint aimPointValue = aimPoint.value();
@@ -322,6 +347,8 @@ void LogicManager::UnlockPhysicalMovement() {
 void LogicManager::HandleNoTarget() {
     ResetRecoil();
     HandleTrigger();
+    emaTarget_.reset();
+    if (aimRendererInitialized_) { aimRenderer_.Reset(); aimEventStarted_ = false; }
 
     UnlockPhysicalMovement();
 
@@ -1479,6 +1506,26 @@ void LogicManager::Move(MovePoint point) {
     if (point.x == 0 && point.y == 0) { return; }
 
     if (IsDisabledMouseMove()) { return; }
+
+    // AB Curves humanization for aim movement
+    if (frameConfig_.abcurves.enabled && frameConfig_.abcurves.strength > 0.0f &&
+        aimRendererInitialized_ && aimRenderer_.IsReady() && !point.instant) {
+        static std::mt19937 aimGen(std::random_device{}());
+        if (!aimEventStarted_) {
+            aimRenderer_.BeginEvent(aimGen());
+            aimEventStarted_ = true;
+        }
+
+        int32_t dxQ16 = abcurves::ABCurvesRenderer::ToQ16(static_cast<float>(point.x));
+        int32_t dyQ16 = abcurves::ABCurvesRenderer::ToQ16(static_cast<float>(point.y));
+        auto report = aimRenderer_.Step(dxQ16, dyQ16);
+
+        float strength = frameConfig_.abcurves.strength;
+        point.x = static_cast<int>(std::round(point.x * (1.0f - strength) + report.dx * strength));
+        point.y = static_cast<int>(std::round(point.y * (1.0f - strength) + report.dy * strength));
+
+        if (point.x == 0 && point.y == 0) { return; }
+    }
 
     // if (point.x != 0) {
     //     auto cutoff = now - std::chrono::milliseconds(50);

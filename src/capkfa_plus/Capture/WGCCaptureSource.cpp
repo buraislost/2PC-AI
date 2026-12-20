@@ -291,21 +291,21 @@ bool WGCCaptureSource::ReceiveFrame() {
 
         const int captureSize = config_.capture.size;
 
+        // Use actual texture dimensions for centering (handles DPI scaling)
+        D3D11_TEXTURE2D_DESC texDesc{};
+        srcTexture->GetDesc(&texDesc);
+        const int actualOffsetX = static_cast<int>((texDesc.Width - captureSize)) / 2;
+        const int actualOffsetY = static_cast<int>((texDesc.Height - captureSize)) / 2;
+
         if (useZeroCopy_) {
-            // Phase 2: Store GPU texture for direct CUDA consumption
-            // TODO: Use cudaGraphicsD3D11RegisterResource to register srcTexture,
-            // map it with cudaGraphicsMapResources, get device pointer via
-            // cudaGraphicsSubResourceGetMappedArray, then call
-            // frameSlot_->UpdateFrameGPU({devicePtr, captureSize, captureSize, pitch});
-            // For now, fall through to CPU path
             lastCapturedTexture_ = srcTexture;
         } else {
             // CPU path: copy center crop region from captured texture to staging
             D3D11_BOX srcBox{};
-            srcBox.left = offsetX_;
-            srcBox.top = offsetY_;
-            srcBox.right = offsetX_ + captureSize;
-            srcBox.bottom = offsetY_ + captureSize;
+            srcBox.left = std::max(0, actualOffsetX);
+            srcBox.top = std::max(0, actualOffsetY);
+            srcBox.right = srcBox.left + captureSize;
+            srcBox.bottom = srcBox.top + captureSize;
             srcBox.front = 0;
             srcBox.back = 1;
             context_->CopySubresourceRegion(stagingTexture_.Get(), 0, 0, 0, 0,
