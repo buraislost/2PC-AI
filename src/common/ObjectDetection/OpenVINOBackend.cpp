@@ -373,7 +373,7 @@ void OpenVINOBackend::ConfigureThreadLocalCore(ov::Core& core) {
     // Enable performance optimizations
     core.set_property("CPU", ov::hint::enable_hyper_threading(false));  // Match benchmark: ENABLE_HYPER_THREADING: False
     core.set_property("CPU", ov::hint::enable_cpu_pinning(true));  // Enable CPU pinning for better cache locality
-    core.set_property("CPU", ov::hint::enable_cpu_reservation(false));  // Match benchmark: ENABLE_CPU_RESERVATION: False
+    // enable_cpu_reservation not available in all OpenVINO versions
 
     // Performance-focused execution mode
     core.set_property("CPU", ov::hint::execution_mode(ov::hint::ExecutionMode::PERFORMANCE));  // Match benchmark: EXECUTION_MODE_HINT: ExecutionMode.PERFORMANCE

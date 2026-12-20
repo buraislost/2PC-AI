@@ -11,7 +11,7 @@ target_link_libraries(Test PRIVATE
 target_include_directories(Test PRIVATE
         ${OpenCV_INCLUDE_DIRS}
         ${FFMPEG_INCLUDE_DIRS}
-        ${NDI_INCLUDE_DIR}
+        $<$<BOOL:${NDI_FOUND}>:${NDI_INCLUDE_DIR}>
         ${ONNX_INCLUDE_DIR}
         ${CMAKE_SOURCE_DIR}/src/include
 )

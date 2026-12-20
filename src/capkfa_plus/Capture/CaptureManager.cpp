@@ -12,8 +12,10 @@ std::unique_ptr<ICaptureSource> CaptureSourceFactory::Create(
     case config::CaptureMode::DXGI:
         return std::make_unique<DXGICaptureSource>(logger, frameSlot);
 
+#ifdef HAS_NDI
     case config::CaptureMode::NDI:
         return std::make_unique<NDICaptureSource>(logger, frameSlot);
+#endif
 
     case config::CaptureMode::UDP:
         return std::make_unique<NetworkCaptureSource>(logger, frameSlot);

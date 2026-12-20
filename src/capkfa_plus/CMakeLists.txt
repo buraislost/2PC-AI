@@ -31,8 +31,8 @@ set(CAPKFA_SOURCES
     Capture/CaptureCardSource.h
     Capture/DXGICaptureSource.cpp
     Capture/DXGICaptureSource.h
-    Capture/NDICaptureSource.cpp
-    Capture/NDICaptureSource.h
+    $<$<BOOL:${NDI_FOUND}>:Capture/NDICaptureSource.cpp>
+    $<$<BOOL:${NDI_FOUND}>:Capture/NDICaptureSource.h>
     Capture/NetworkCaptureSource.cpp
     Capture/NetworkCaptureSource.h
     Capture/CaptureManager.cpp
@@ -62,6 +62,10 @@ else()
 endif()
 
 
+if(NDI_FOUND)
+    target_compile_definitions(CapkfaPlus PRIVATE HAS_NDI)
+endif()
+
 target_link_libraries(CapkfaPlus PRIVATE
         UIFramework
         Config
@@ -82,7 +86,7 @@ target_link_libraries(CapkfaPlus PRIVATE
         Boost::system
         spdlog::spdlog
         ${ONNX_LIBRARY}
-        ${NDI_LIBRARIES}
+        $<$<BOOL:${NDI_FOUND}>:${NDI_LIBRARIES}>
         ${FFMPEG_LIBRARIES}
         libjpeg-turbo::turbojpeg-static
         windowsapp
@@ -96,7 +100,7 @@ target_include_directories(CapkfaPlus PRIVATE
         ${OpenCV_INCLUDE_DIRS}
         ${Boost_INCLUDE_DIRS}
         ${ONNX_INCLUDE_DIR}
-        ${NDI_INCLUDE_DIR}
+        $<$<BOOL:${NDI_FOUND}>:${NDI_INCLUDE_DIR}>
         ${FFMPEG_INCLUDE_DIRS}
 )
 

@@ -2,7 +2,9 @@
 #include "CaptureInterface.h"
 #include "Config/ConfigTypes.h"
 #include "DXGICaptureSource.h"
+#ifdef HAS_NDI
 #include "NDICaptureSource.h"
+#endif
 #include "NetworkCaptureSource.h"
 #include "CaptureCardSource.h"
 #include "TeleportCaptureSource.h"

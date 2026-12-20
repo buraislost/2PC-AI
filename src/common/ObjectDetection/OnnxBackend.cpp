@@ -1,7 +1,10 @@
 #include "OnnxBackend.h"
 #include "CpuFeatures.h"
 #include <algorithm>
+#if __has_include(<dml_provider_factory.h>)
 #include <dml_provider_factory.h>
+#define HAS_DML 1
+#endif
 #include <filesystem>
 #include <numeric>
 #include <stdexcept>
@@ -341,7 +344,11 @@ void OnnxBackend::ConfigureSessionOptions(const DetectionConfig& config) {
                 // DirectML provider with ULTRA-FAST settings
                 try {
                     // Enable DirectML on default adapter (GPU 0)
+#ifdef HAS_DML
                     Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_DML(*sessionOptions_, 0));
+#else
+                    throw std::runtime_error("DirectML not available (dml_provider_factory.h missing)");
+#endif
 
                     // CRITICAL: DirectML-specific performance optimizations
                     // Graph capture: Pre-compile and cache GPU command lists (HUGE speedup!)
