@@ -62,6 +62,8 @@ bool ConfigEditor::RenderABCurves(config::RemoteConfig& draft) {
     BlobStatus(abc.blob_path);
     ui::Tip("Apply ABCurves humanization to flash dodge movement.");
     c |= ui::RowToggle("Dodge humanize", &abc.dodge_humanize);
+    ui::Tip("Apply ABCurves humanization to aim movement.");
+    c |= ui::RowToggle("Aim humanize", &abc.aim_humanize);
     ui::EndCard();
     ImGui::EndDisabled();
 

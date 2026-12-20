@@ -313,6 +313,7 @@ struct ABCurves {
     float strength = 1.0f;
     int32_t tick_rate_us = 1000;
     bool dodge_humanize = false;
+    bool aim_humanize = false;
 
     bool operator==(const ABCurves&) const = default;
 };

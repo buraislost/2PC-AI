@@ -170,14 +170,16 @@ bool WGCCaptureSource::Initialize(const config::RemoteConfig& config) {
     monitorWidth_ = mi.rcMonitor.right - mi.rcMonitor.left;
     monitorHeight_ = mi.rcMonitor.bottom - mi.rcMonitor.top;
 
-    // Calculate center crop
     const int captureSize = config_.capture.size;
+
+    // Allocate the output RGB buffer BEFORE calculating crop
+    // (CalculateCenterCrop needs frameWidth_/frameHeight_ set by AllocateFrameBuffer)
+    AllocateFrameBuffer(captureSize, captureSize);
+
+    // Calculate center crop (now frameWidth_/frameHeight_ are correct)
     auto [ox, oy] = CalculateCenterCrop(monitorWidth_, monitorHeight_);
     offsetX_ = ox;
     offsetY_ = oy;
-
-    // Allocate the output RGB buffer
-    AllocateFrameBuffer(captureSize, captureSize);
 
     // Create staging texture for CPU readback
     if (!CreateStagingTexture(captureSize, captureSize)) return false;

@@ -124,7 +124,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(WGCInner, disable_border)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Capture, size, mode, udp, ndi, teleport, capture_card, wgc)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Monitor, height, width)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Commander, mode, ip, port, uuid, no_mask)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ABCurves, enabled, blob_path, observe_ticks, strength, tick_rate_us, dodge_humanize)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ABCurves, enabled, blob_path, observe_ticks, strength, tick_rate_us, dodge_humanize, aim_humanize)
 
 // RemoteConfig is written by hand so the file carries a version and an empty
 // profile list never loads. (Missing keys are filled in by LoadConfigFile,

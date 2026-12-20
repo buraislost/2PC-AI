@@ -131,6 +131,14 @@ void LogicManager::SetConfig(const config::RemoteConfig& config) {
             }
         }
 
+        if (config.abcurves.enabled && config.abcurves.aim_humanize && !aimRenderer_.IsReady()) {
+            if (aimRenderer_.Init(config.abcurves.blob_path)) {
+                logger_.info("Aim ABCurves renderer initialized from {}", config.abcurves.blob_path);
+            } else {
+                logger_.warn("Failed to init aim ABCurves renderer from {}", config.abcurves.blob_path);
+            }
+        }
+
         // Set class IDs for aim point calculation
         SetClassIds(config.mode.model.name);
 
@@ -207,6 +215,7 @@ void LogicManager::ProcessLoop() {
             if (!targetPoint.has_value() && !skip) {
                 ResetRecoil();
                 HandleTrigger();
+                aimEventActive_ = false;
 
                 UnlockPhysicalMovement();
             }
@@ -284,7 +293,20 @@ std::pair<std::optional<cv::Point>, bool> LogicManager::DetectTarget() {
     if (targetPoint.has_value()) { aimPointOpt = cv::Point(static_cast<int>(targetPoint->x), static_cast<int>(targetPoint->y)); }
     overlaySlot_->StoreAimPoint(std::move(aimPointOpt));
 
-    if (targetPoint.has_value()) { return {cv::Point(static_cast<int>(targetPoint->x), static_cast<int>(targetPoint->y)), false}; }
+    if (targetPoint.has_value()) {
+        // EMA smoothing to reduce jitter from frame-to-frame detection noise
+        if (emaTarget_.has_value()) {
+            float alpha = emaAlpha_;
+            float smoothX = alpha * targetPoint->x + (1.0f - alpha) * emaTarget_->x;
+            float smoothY = alpha * targetPoint->y + (1.0f - alpha) * emaTarget_->y;
+            targetPoint = cv::Point2f(smoothX, smoothY);
+        }
+        emaTarget_ = targetPoint;
+
+        return {cv::Point(static_cast<int>(targetPoint->x), static_cast<int>(targetPoint->y)), false};
+    }
+
+    emaTarget_.reset();
     return {std::nullopt, false};
 }
 
@@ -296,6 +318,15 @@ void LogicManager::ProcessTarget(const cv::Point& targetPoint) {
 
     if (IsFlickKeyDown()) { HandleTrigger(); }
 
+    // Begin AB curves aim event if not already active
+    if (frameConfig_.abcurves.enabled && frameConfig_.abcurves.aim_humanize &&
+        aimRenderer_.IsReady() && !aimEventActive_) {
+        static std::random_device rd;
+        static std::mt19937 gen(rd());
+        aimRenderer_.BeginEvent(gen());
+        aimEventActive_ = true;
+    }
+
     std::optional<MovePoint> aimPoint = CalculateCoordinates(targetPoint, aimBase, recoilOffset);
 
     if (aimPoint.has_value()) {
@@ -305,6 +336,17 @@ void LogicManager::ProcessTarget(const cv::Point& targetPoint) {
         if (IsFlickKeyDown() && aimPointValue.instant) {
             HandleSilent(aimPointValue);
             return;
+        }
+
+        // Apply AB curves humanization to aim movement
+        if (frameConfig_.abcurves.enabled && frameConfig_.abcurves.aim_humanize &&
+            aimRenderer_.IsReady() && aimEventActive_ &&
+            (aimPointValue.x != 0 || aimPointValue.y != 0)) {
+            auto dxQ16 = abcurves::ABCurvesRenderer::ToQ16(static_cast<float>(aimPointValue.x));
+            auto dyQ16 = abcurves::ABCurvesRenderer::ToQ16(static_cast<float>(aimPointValue.y));
+            auto report = aimRenderer_.Step(dxQ16, dyQ16);
+            aimPointValue.x = report.dx;
+            aimPointValue.y = report.dy;
         }
 
         Move(aimPointValue);
@@ -322,6 +364,7 @@ void LogicManager::UnlockPhysicalMovement() {
 void LogicManager::HandleNoTarget() {
     ResetRecoil();
     HandleTrigger();
+    aimEventActive_ = false;
 
     UnlockPhysicalMovement();
 
@@ -1533,6 +1576,10 @@ void LogicManager::Move(MovePoint point) {
     // }
 
     km_->Move({point.x, point.y});
+
+    if (aimRenderer_.IsReady()) {
+        aimRenderer_.ObserveRaw(point.x, point.y);
+    }
 }
 
 int LogicManager::Fov() const {

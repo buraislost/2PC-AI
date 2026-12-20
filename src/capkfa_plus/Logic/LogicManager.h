@@ -393,6 +393,14 @@ private:
     float accX_ = 0.0f;
     float accY_ = 0.0f;
     std::chrono::steady_clock::time_point lastAccResetTime_ = std::chrono::steady_clock::now();
+
+    // ========== EMA Target Smoothing (anti-jitter) ==========
+    std::optional<cv::Point2f> emaTarget_;
+    float emaAlpha_ = 0.45f;  // 0.0=max smooth, 1.0=no smooth
+
+    // ========== Aim ABCurves Humanization ==========
+    abcurves::ABCurvesRenderer aimRenderer_;
+    bool aimEventActive_ = false;
     bool axisCallbackInstalled_ = false;
     std::optional<cv::Rect> lastTargetBbox_;
     std::chrono::steady_clock::time_point lastTargetTime_;
