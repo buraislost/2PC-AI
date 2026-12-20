@@ -1,0 +1,8 @@
+add_subdirectory(Config)
+add_subdirectory(SerialCommander)
+add_subdirectory(ui)
+add_subdirectory(ObjectDetection)
+add_subdirectory(MediusCommander)
+add_subdirectory(NetCommander)
+add_subdirectory(Frame)
+add_subdirectory(DetectionEngine)

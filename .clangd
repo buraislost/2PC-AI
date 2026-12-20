@@ -1,0 +1,15 @@
+CompileFlags:
+  Add:
+    - "-DFMT_ENFORCE_COMPILE_STRING=0"
+    - "-DFMT_USE_CONSTEVAL=0"
+    - "-DSPDLOG_FMT_EXTERNAL=0"
+    - "-DFMT_CONSTEVAL="
+    - "-ferror-limit=100"
+    - "-fno-spell-checking"
+Diagnostics:
+  Suppress:
+    - "consteval_call_not_constant"
+    - "constexpr_var_requires_const_init"
+  UnusedIncludes: None
+Index:
+  Background: Build

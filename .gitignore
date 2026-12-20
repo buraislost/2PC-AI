@@ -1,0 +1,21 @@
+dist/*
+!dist/.gitkeep
+
+cmake-build-*/
+# Dependency superbuild workspace (downloads, build tree, install prefix)
+third_party/
+models/datasets/*
+
+# TensorRT cache files (generated at runtime, GPU-specific)
+models/outputs/tensorrt/cache/*.cache
+.encrypt_cache/
+.vs/
+models/outputs/tensorrt/cache/
+*.ipch
+*.db
+nul
+
+# Large Medius static lib and archive (keep only DLL + import lib + header)
+deps/medius/lib/medius_capi.lib
+deps/medius/medius-capi-x86_64-pc-windows-msvc/
+deps/medius/medius-capi.tar.gz

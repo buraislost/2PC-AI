@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="Black">
+    <option name="sdkName" value="Python 3.13 (supercap)" />
+  </component>
+  <component name="CMakePythonSetting">
+    <option name="pythonIntegrationState" value="YES" />
+  </component>
+  <component name="CMakeWorkspace" PROJECT_DIR="$PROJECT_DIR$" />
+  <component name="CidrRootsConfiguration">
+    <libraryRoots>
+      <file path="$PROJECT_DIR$/cmake-build-release/src/capkfa_plus/encrypted_resources" />
+      <file path="$PROJECT_DIR$/library" />
+    </libraryRoots>
+    <excludeRoots>
+      <file path="$PROJECT_DIR$/.encrypt_cache" />
+      <file path="$PROJECT_DIR$/.vs" />
+      <file path="$PROJECT_DIR$/builddir" />
+      <file path="$PROJECT_DIR$/dist" />
+      <file path="$PROJECT_DIR$/library/CUDNN/v9.12/bin" />
+      <file path="$PROJECT_DIR$/library/CUDNN/v9.12/cudnn_samples" />
+      <file path="$PROJECT_DIR$/library/CUDNN/v9.12/lib" />
+      <file path="$PROJECT_DIR$/library/NDI/bin" />
+      <file path="$PROJECT_DIR$/library/NDI/Examples" />
+      <file path="$PROJECT_DIR$/library/NDI/lib" />
+      <file path="$PROJECT_DIR$/library/ONNX/lib" />
+      <file path="$PROJECT_DIR$/library/openvino/runtime/bin" />
+      <file path="$PROJECT_DIR$/library/openvino/runtime/lib" />
+      <file path="$PROJECT_DIR$/library/TBB/lib" />
+      <file path="$PROJECT_DIR$/library/TensorRT/bin" />
+      <file path="$PROJECT_DIR$/library/TensorRT/lib" />
+      <file path="$PROJECT_DIR$/library/TensorRT/python" />
+      <file path="$PROJECT_DIR$/models" />
+      <file path="$PROJECT_DIR$/proto" />
+    </excludeRoots>
+  </component>
+  <component name="WestSettings">{}</component>
+</project>
