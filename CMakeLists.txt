@@ -3,7 +3,7 @@
 # Dependencies come from the deps/ superbuild (no vcpkg); must precede project().
 include(cmake/Deps.cmake)
 
-project(CapkfaPlus C CXX CUDA)
+project(Bura C CXX CUDA)
 
 # Include custom modules
 include(cmake/CompilerOptions.cmake)

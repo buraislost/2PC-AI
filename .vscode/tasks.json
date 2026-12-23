@@ -27,10 +27,10 @@
             "problemMatcher": "$msCompile"
         },
         {
-            "label": "CMake Build CapkfaPlus",
+            "label": "CMake Build Bura",
             "type": "shell",
             "command": "cmake",
-            "args": ["--build", "--preset", "release-capkfa", "-j"],
+            "args": ["--build", "--preset", "release-bura", "-j"],
             "options": {
                 "cwd": "${workspaceFolder}"
             },

@@ -41,12 +41,12 @@ if(MEDIUS_LIB AND MEDIUS_INCLUDE)
                 "${CMAKE_BINARY_DIR}/medius_capi.dll"
             COMMENT "Copying medius_capi.dll to build output directories"
         )
-        # Also copy next to the main executable (if capkfa_plus target exists)
-        if(TARGET capkfa_plus)
-            add_custom_command(TARGET capkfa_plus POST_BUILD
+        # Also copy next to the main executable (if Bura target exists)
+        if(TARGET Bura)
+            add_custom_command(TARGET Bura POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     "${MEDIUS_DLL}"
-                    "$<TARGET_FILE_DIR:capkfa_plus>/medius_capi.dll"
+                    "$<TARGET_FILE_DIR:Bura>/medius_capi.dll"
                 COMMENT "Copying medius_capi.dll next to executable"
             )
         endif()

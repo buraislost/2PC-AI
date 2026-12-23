@@ -1,4 +1,4 @@
-# Examples directory for capkfa-plus
+# Examples directory for Bura
 
 # Test program for NetCommander
 add_executable(test_netcommander test_netcommander.cpp)

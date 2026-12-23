@@ -19,3 +19,6 @@ nul
 deps/medius/lib/medius_capi.lib
 deps/medius/medius-capi-x86_64-pc-windows-msvc/
 deps/medius/medius-capi.tar.gz
+
+# User settings (device id, stream address), written by the app
+config.json

@@ -63,10 +63,10 @@
             "configurePreset": "release"
         },
         {
-            "name": "release-capkfa",
-            "displayName": "Release CapkfaPlus",
+            "name": "release-bura",
+            "displayName": "Release Bura",
             "configurePreset": "release",
-            "targets": ["CapkfaPlus"]
+            "targets": ["Bura"]
         },
         {
             "name": "debug",

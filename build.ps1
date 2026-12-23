@@ -1,14 +1,14 @@
 <#
 .SYNOPSIS
-  Configure and build CapkfaPlus (no vcpkg).
+  Configure and build Bura (no vcpkg).
 .DESCRIPTION
   Loads the Visual Studio x64 developer environment, then runs the CMake preset.
   The first run also builds the third-party dependencies once into
-  third_party\install (set $env:CAPKFA_DEPS_DIR to share them between clones).
+  third_party\install (set $env:BURA_DEPS_DIR to share them between clones).
 .EXAMPLE
   .\build.ps1                    # release preset, all targets
   .\build.ps1 debug
-  .\build.ps1 release CapkfaPlus # single target
+  .\build.ps1 release Bura       # single target
 #>
 param(
     [ValidateSet('release', 'debug', 'relwithdebinfo')]

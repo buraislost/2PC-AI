@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul 2>&1
-title CapkfaPlus - PC1 Setup (Game PC)
+title Bura - PC1 Setup (Game PC)
 color 0A
 
 echo ============================================
-echo   CapkfaPlus 2PC Setup - PC1 (Game PC)
+echo   Bura 2PC Setup - PC1 (Game PC)
 echo ============================================
 echo.
 
@@ -50,7 +50,7 @@ echo   HUONG DAN:
 echo ============================================
 echo.
 echo   1. Chay NDI Screen Capture tren PC nay
-echo   2. Tren PC2 (chay CapkfaPlus):
+echo   2. Tren PC2 (chay Bura):
 echo      - Capture mode: NDI
 echo      - NDI source: ten PC nay (hien o duoi)
 echo      - Commander: USB serial (COM)

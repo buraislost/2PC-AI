@@ -1,4 +1,4 @@
-# CapkfaPlus - AI Aim Assist
+# Bura - AI Aim Assist
 
 ## Project Overview
 C++ AI aim assist application using TensorRT/ONNX/OpenVINO inference with hardware mouse controller (KmBox/MAKCU/Medius).
@@ -10,7 +10,7 @@ C++ AI aim assist application using TensorRT/ONNX/OpenVINO inference with hardwa
 ```
 - CMake + Ninja + MSVC (Visual Studio 2022)
 - Requires `/await:strict` for C++20 coroutines (WGC capture)
-- Output: `cmake-build-release/src/capkfa_plus/CapkfaPlus.exe`
+- Output: `cmake-build-release/src/capkfa_plus/Bura.exe`
 - App manifest requires Administrator elevation
 
 ## Architecture
@@ -39,11 +39,11 @@ C++ AI aim assist application using TensorRT/ONNX/OpenVINO inference with hardwa
 ## Gotchas
 - App exe requires admin — `Start-Process -Verb RunAs` or run from elevated terminal
 - `medius_capi.dll` must be in same dir as exe
-- Kill running app before rebuild: `Stop-Process -Name CapkfaPlus -Force`
-- If linker fails LNK1104, rename locked exe: `Rename-Item CapkfaPlus.exe CapkfaPlus_prev.exe`
+- Kill running app before rebuild: `Stop-Process -Name Bura -Force`
+- If linker fails LNK1104, rename locked exe: `Rename-Item Bura.exe Bura_prev.exe`
 
 ## 2 PC Setup
-PC1 (game) ← MAKCU HID → PC2 (CapkfaPlus). PC2 sees PC1 screen via NDI stream or capture card.
+PC1 (game) ← MAKCU HID → PC2 (Bura). PC2 sees PC1 screen via NDI stream or capture card.
 - PC1: Install NDI Screen Capture (free from ndi.video)
 - PC2: App capture mode = NDI, commander = COM serial
 

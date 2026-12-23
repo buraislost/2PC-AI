@@ -1,4 +1,4 @@
-# CapkfaPlus - Dependency Setup Script
+# Bura - Dependency Setup Script
 # Chay script nay de tai va giai nen tat ca dependencies can thiet
 # Yeu cau: PowerShell 5.1+, Internet connection
 
@@ -6,7 +6,7 @@ $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 
 Write-Host "============================================" -ForegroundColor Cyan
-Write-Host "  CapkfaPlus - Dependency Setup" -ForegroundColor Cyan
+Write-Host "  Bura - Dependency Setup" -ForegroundColor Cyan
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 

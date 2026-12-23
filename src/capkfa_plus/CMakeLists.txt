@@ -3,7 +3,7 @@
 option(ENABLE_CONSOLE "Enable console window for debugging" OFF)
 
 # Define source files
-set(CAPKFA_SOURCES
+set(BURA_SOURCES
     main.cpp
     BackgroundManager.cpp
     BackgroundManager.h
@@ -54,15 +54,15 @@ set(CAPKFA_SOURCES
 # Create executable with appropriate subsystem
 if(ENABLE_CONSOLE)
     message(STATUS "Building with console window enabled")
-    add_executable(CapkfaPlus ${CAPKFA_SOURCES})
-    target_compile_definitions(CapkfaPlus PRIVATE ENABLE_CONSOLE)
+    add_executable(Bura ${BURA_SOURCES})
+    target_compile_definitions(Bura PRIVATE ENABLE_CONSOLE)
 else()
     message(STATUS "Building as GUI application (no console)")
-    add_executable(CapkfaPlus WIN32 ${CAPKFA_SOURCES})
+    add_executable(Bura WIN32 ${BURA_SOURCES})
 endif()
 
 
-target_link_libraries(CapkfaPlus PRIVATE
+target_link_libraries(Bura PRIVATE
         UIFramework
         Config
         SerialCommander
@@ -89,7 +89,7 @@ target_link_libraries(CapkfaPlus PRIVATE
         RuntimeObject
 )
 
-target_include_directories(CapkfaPlus PRIVATE
+target_include_directories(Bura PRIVATE
         ${CMAKE_SOURCE_DIR}/src/include
         ${CMAKE_SOURCE_DIR}/src/capkfa_plus
         ${CMAKE_SOURCE_DIR}/src/capkfa_plus/Movement/ABCurves/include
@@ -100,26 +100,26 @@ target_include_directories(CapkfaPlus PRIVATE
         ${FFMPEG_INCLUDE_DIRS}
 )
 
-target_link_directories(CapkfaPlus PRIVATE
+target_link_directories(Bura PRIVATE
     ${FFMPEG_LIBRARY_DIRS}
 )
 
 # FFmpeg and the CUDA runtime are linked as DLLs: keep them next to the executable.
-add_custom_command(TARGET CapkfaPlus POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FFMPEG_RUNTIME_DLLS} ${CUDA_RUNTIME_DLLS} "$<TARGET_FILE_DIR:CapkfaPlus>"
+add_custom_command(TARGET Bura POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FFMPEG_RUNTIME_DLLS} ${CUDA_RUNTIME_DLLS} "$<TARGET_FILE_DIR:Bura>"
     COMMAND_EXPAND_LISTS
 )
 
 # Model files: copy the exported models into <exe>\models, where the app looks for them
-# (only changed files are copied). Point CAPKFA_MODELS_DIR elsewhere, or empty to skip.
-set(CAPKFA_MODELS_DIR "${CMAKE_SOURCE_DIR}/models/outputs" CACHE PATH "Folder of model files copied next to the executable")
-if(CAPKFA_MODELS_DIR AND IS_DIRECTORY "${CAPKFA_MODELS_DIR}")
-    add_custom_target(CapkfaPlusModels ALL
-        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CAPKFA_MODELS_DIR}" "$<TARGET_FILE_DIR:CapkfaPlus>/models"
-        COMMENT "Copying models from ${CAPKFA_MODELS_DIR}"
+# (only changed files are copied). Point BURA_MODELS_DIR elsewhere, or empty to skip.
+set(BURA_MODELS_DIR "${CMAKE_SOURCE_DIR}/models/outputs" CACHE PATH "Folder of model files copied next to the executable")
+if(BURA_MODELS_DIR AND IS_DIRECTORY "${BURA_MODELS_DIR}")
+    add_custom_target(BuraModels ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${BURA_MODELS_DIR}" "$<TARGET_FILE_DIR:Bura>/models"
+        COMMENT "Copying models from ${BURA_MODELS_DIR}"
         VERBATIM
     )
-    add_dependencies(CapkfaPlusModels CapkfaPlus)
+    add_dependencies(BuraModels Bura)
 endif()
 
 # C++/WinRT coroutine support for WGC capture source
@@ -131,12 +131,12 @@ endif()
 
 # Require administrator privileges (needed for GPU clock locking)
 if(MSVC)
-    set_target_properties(CapkfaPlus PROPERTIES
+    set_target_properties(Bura PROPERTIES
         LINK_FLAGS "/MANIFESTUAC:\"level='requireAdministrator' uiAccess='false'\""
     )
 endif()
 
-message(STATUS "CapkfaPlus include dir: ${CMAKE_SOURCE_DIR}/src/include")
+message(STATUS "Bura include dir: ${CMAKE_SOURCE_DIR}/src/include")
 
 # Precompiled headers for faster builds
-target_precompile_headers(CapkfaPlus PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/pch.h>")
+target_precompile_headers(Bura PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/pch.h>")

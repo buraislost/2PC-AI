@@ -1,4 +1,4 @@
-# CapkfaPlus - AI Aim Assist
+# Bura - AI Aim Assist
 
 ## Yêu cầu hệ thống
 
@@ -53,11 +53,11 @@ Hoặc dùng build script (tự chạy deps nếu chưa có):
 .\build.ps1 release
 ```
 
-Output: `cmake-build-release/src/capkfa_plus/CapkfaPlus.exe`
+Output: `cmake-build-release/src/capkfa_plus/Bura.exe`
 
 ### Bước 5: Copy runtime files
 
-Copy vào cùng thư mục với `CapkfaPlus.exe`:
+Copy vào cùng thư mục với `Bura.exe`:
 - `medius_capi.dll` (từ `deps/medius/lib/`)
 - Model files (`.onnx`) vào thư mục `models/`
 - `config.json` (tự tạo khi chạy lần đầu)
@@ -95,9 +95,9 @@ third_party/        # Auto-built by cmake (OpenCV, Boost, spdlog, fmt, etc.)
 ## Setup 2 PC
 
 ```
-PC1 (Game)                              PC2 (CapkfaPlus)
+PC1 (Game)                              PC2 (Bura)
 ┌──────────┐                            ┌──────────┐
-│  Game     │                            │ CapkfaPlus│
+│  Game     │                            │ Bura      │
 │  NDI      │── LAN ──────────────────→  │  NDI mode │
 │  Screen   │                            │           │
 │  Capture  │                            │   COM ────│── MAKCU ──→ PC1
@@ -110,7 +110,7 @@ PC1 (Game)                              PC2 (CapkfaPlus)
 3. Cắm MAKCU USB data vào PC1
 4. Chạy `PC1-Setup.bat` để xem IP và tên NDI source
 
-### PC2 (máy chạy CapkfaPlus):
+### PC2 (máy chạy Bura):
 1. Clone repo, build app
 2. Cắm MAKCU USB control vào PC2
 3. Trong app:
@@ -143,8 +143,8 @@ Toggle bằng icon trên title bar.
 - Kiểm tra `medius_capi.dll` nằm cùng thư mục exe
 
 ### Linker error LNK1104
-- App đang chạy, exe bị lock. Kill trước: `Stop-Process -Name CapkfaPlus -Force`
-- Hoặc rename: `Rename-Item CapkfaPlus.exe CapkfaPlus_prev.exe`
+- App đang chạy, exe bị lock. Kill trước: `Stop-Process -Name Bura -Force`
+- Hoặc rename: `Rename-Item Bura.exe Bura_prev.exe`
 
 ### Medius "Device not connected"
 - Kiểm tra MAKCU đã flash firmware Medius chưa
