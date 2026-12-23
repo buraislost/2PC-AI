@@ -91,8 +91,8 @@ target_link_libraries(Bura PRIVATE
 
 target_include_directories(Bura PRIVATE
         ${CMAKE_SOURCE_DIR}/src/include
-        ${CMAKE_SOURCE_DIR}/src/capkfa_plus
-        ${CMAKE_SOURCE_DIR}/src/capkfa_plus/Movement/ABCurves/include
+        ${CMAKE_SOURCE_DIR}/src/bura
+        ${CMAKE_SOURCE_DIR}/src/bura/Movement/ABCurves/include
         ${OpenCV_INCLUDE_DIRS}
         ${Boost_INCLUDE_DIRS}
         ${ONNX_INCLUDE_DIR}

@@ -9,7 +9,7 @@
   <component name="CMakeWorkspace" PROJECT_DIR="$PROJECT_DIR$" />
   <component name="CidrRootsConfiguration">
     <libraryRoots>
-      <file path="$PROJECT_DIR$/cmake-build-release/src/capkfa_plus/encrypted_resources" />
+      <file path="$PROJECT_DIR$/cmake-build-release/src/bura/encrypted_resources" />
       <file path="$PROJECT_DIR$/library" />
     </libraryRoots>
     <excludeRoots>

@@ -10,7 +10,7 @@ C++ AI aim assist application using TensorRT/ONNX/OpenVINO inference with hardwa
 ```
 - CMake + Ninja + MSVC (Visual Studio 2022)
 - Requires `/await:strict` for C++20 coroutines (WGC capture)
-- Output: `cmake-build-release/src/capkfa_plus/Bura.exe`
+- Output: `cmake-build-release/src/bura/Bura.exe`
 - App manifest requires Administrator elevation
 
 ## Architecture
@@ -20,10 +20,10 @@ C++ AI aim assist application using TensorRT/ONNX/OpenVINO inference with hardwa
 - **UI**: ImGui + D3D11
 
 ## Key Directories
-- `src/capkfa_plus/` — Main application (UI, logic, capture, movement)
-- `src/capkfa_plus/Logic/LogicManager.cpp` — Main aim loop (ProcessLoop, ProcessTarget, Move)
-- `src/capkfa_plus/Movement/Km.cpp` — Commander router (COM/NET/Medius)
-- `src/capkfa_plus/Capture/` — Capture sources (DXGI, WGC, NDI, CaptureCard)
+- `src/bura/` — Main application (UI, logic, capture, movement)
+- `src/bura/Logic/LogicManager.cpp` — Main aim loop (ProcessLoop, ProcessTarget, Move)
+- `src/bura/Movement/Km.cpp` — Commander router (COM/NET/Medius)
+- `src/bura/Capture/` — Capture sources (DXGI, WGC, NDI, CaptureCard)
 - `src/common/SerialCommander/` — KmBox COM serial (Kmbox.cpp) with async command queue
 - `src/common/MediusCommander/` — Medius firmware API wrapper
 - `deps/medius/` — Medius C API v3.5.1 SDK (header + DLL)

@@ -53,7 +53,7 @@ Hoặc dùng build script (tự chạy deps nếu chưa có):
 .\build.ps1 release
 ```
 
-Output: `cmake-build-release/src/capkfa_plus/Bura.exe`
+Output: `cmake-build-release/src/bura/Bura.exe`
 
 ### Bước 5: Copy runtime files
 
