@@ -131,6 +131,16 @@ void LogicManager::SetConfig(const config::RemoteConfig& config) {
             }
         }
 
+        // Initialize aim renderer when AB Curves is enabled (separate from dodge)
+        if (config.abcurves.enabled && !aimRenderer_.IsReady()) {
+            if (aimRenderer_.Init(config.abcurves.blob_path)) {
+                logger_.info("Aim ABCurves renderer initialized from {}", config.abcurves.blob_path);
+            } else {
+                logger_.warn("Failed to init aim ABCurves renderer from {}", config.abcurves.blob_path);
+            }
+        }
+        aimEventActive_ = false;
+
         // Set class IDs for aim point calculation
         SetClassIds(config.mode.model.name);
 
@@ -144,6 +154,11 @@ void LogicManager::SetConfig(const config::RemoteConfig& config) {
     if (axisCallbackInstalled_) { return; }
     axisCallbackInstalled_ = true;
     km_->AddAxisStateChangeCallback([this](const Kmbox::AxisState& axis_state) {
+        // Feed raw mouse observations to AB Curves aim renderer for warm-up
+        if (aimRenderer_.IsReady()) {
+            aimRenderer_.ObserveRaw(axis_state.x, axis_state.y);
+        }
+
         std::lock_guard<std::mutex> lock(axisHistoryMutex_);
 
         axisHistory_.push_back(axis_state);
@@ -209,15 +224,18 @@ void LogicManager::ProcessLoop() {
                 HandleTrigger();
 
                 UnlockPhysicalMovement();
+                aimEventActive_ = false;
             }
 
             // Check if handler key is down
             if (!keyWatcher_->IsHandlerKeyDown()) {
+                aimEventActive_ = false;
                 std::this_thread::sleep_for(std::chrono::microseconds(10));  // 0.01ms - prevents CPU spinning
                 continue;
             }
 
             if (!targetPoint.has_value()) {
+                aimEventActive_ = false;
                 std::this_thread::sleep_for(std::chrono::microseconds(10));  // 0.01ms - prevents CPU spinning
                 continue;
             }
@@ -307,6 +325,36 @@ void LogicManager::ProcessTarget(const cv::Point& targetPoint) {
             return;
         }
 
+        // Apply AB Curves humanization to aim movement when enabled
+        const bool useAimCurves = frameConfig_.abcurves.enabled &&
+                                  frameConfig_.abcurves.strength > 0.0f &&
+                                  aimRenderer_.IsReady() &&
+                                  aimRenderer_.ObservationCount() >= frameConfig_.abcurves.observe_ticks;
+
+        if (useAimCurves) {
+            if (!aimEventActive_) {
+                aimRenderer_.BeginEvent();
+                aimEventActive_ = true;
+            }
+
+            const int32_t dxQ16 = abcurves::ABCurvesRenderer::ToQ16(static_cast<float>(aimPointValue.x));
+            const int32_t dyQ16 = abcurves::ABCurvesRenderer::ToQ16(static_cast<float>(aimPointValue.y));
+            auto report = aimRenderer_.Step(dxQ16, dyQ16);
+
+            // Blend between raw and humanized based on strength
+            const float s = frameConfig_.abcurves.strength;
+            if (s >= 1.0f) {
+                aimPointValue.x = report.dx;
+                aimPointValue.y = report.dy;
+            } else {
+                aimPointValue.x = static_cast<int>(std::round(aimPointValue.x * (1.0f - s) + report.dx * s));
+                aimPointValue.y = static_cast<int>(std::round(aimPointValue.y * (1.0f - s) + report.dy * s));
+            }
+
+            logger_.trace("ABCurves aim: raw=({},{}) -> humanized=({},{}), strength={:.0f}%",
+                          dxQ16 >> 16, dyQ16 >> 16, aimPointValue.x, aimPointValue.y, s * 100.0f);
+        }
+
         Move(aimPointValue);
     }
 }
@@ -324,6 +372,11 @@ void LogicManager::HandleNoTarget() {
     HandleTrigger();
 
     UnlockPhysicalMovement();
+
+    // End AB Curves aim event when target is lost
+    if (aimEventActive_) {
+        aimEventActive_ = false;
+    }
 
     // No need to yield - next loop iteration will block efficiently in GetDetectionDataWait()
 }

@@ -224,7 +224,7 @@ bool WGCCaptureSource::Connect() {
         winrt_->framePool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             winrt_->winrtDevice,
             DirectXPixelFormat::B8G8R8A8UIntNormalized,
-            1,  // single buffer — we process immediately
+            2,  // double buffer for high refresh rate monitors
             item.Size());
 
         // Set up frame arrival callback
@@ -238,6 +238,15 @@ bool WGCCaptureSource::Connect() {
         // Create and start the capture session
         winrt_->session = winrt_->framePool.CreateCaptureSession(item);
         winrt_->session.IsCursorCaptureEnabled(false);
+
+        // Minimize frame delivery interval for high refresh rate monitors (540Hz+)
+        try {
+            winrt_->session.MinUpdateInterval(winrt::Windows::Foundation::TimeSpan{ std::chrono::milliseconds(1) });
+            logger_.info("WGC: MinUpdateInterval set to 1ms");
+        } catch (...) {
+            logger_.warn("WGC: MinUpdateInterval not supported on this OS version");
+        }
+
         TryDisableBorder();
         winrt_->session.StartCapture();
 

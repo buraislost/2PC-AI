@@ -427,6 +427,8 @@ private:
 
     // ========== ABCurves Humanization =========
     abcurves::ABCurvesRenderer dodgeRenderer_;
+    abcurves::ABCurvesRenderer aimRenderer_;
+    bool aimEventActive_ = false;  // true while tracking a target with AB Curves
 
     // ========== Axis History (1-second rolling window) =========
     std::deque<Kmbox::AxisState> axisHistory_;
