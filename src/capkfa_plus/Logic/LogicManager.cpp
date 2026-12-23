@@ -309,6 +309,26 @@ std::pair<std::optional<cv::Point>, bool> LogicManager::DetectTarget() {
 void LogicManager::ProcessTarget(const cv::Point& targetPoint) {
     auto aimBase = (IsFlickKeyDown() && IsFlickEnabled()) ? GetSelectedProfile().flick.base : GetSelectedProfile().aim.base;
 
+    // --- Reaction delay: when acquiring a NEW target, add human-like reaction time ---
+    if (!aimEventActive_) {
+        // New target detected — set reaction delay and randomize engagement parameters
+        auto now = std::chrono::steady_clock::now();
+        std::uniform_int_distribution<int> delayDist(80, 180);
+        reactionDelayUntil_ = now + std::chrono::milliseconds(delayDist(aimRng_));
+        std::uniform_real_distribution<float> biasDist(-3.0f, 3.0f);
+        curveBias_ = biasDist(aimRng_);
+        engagementTicks_ = 0;
+    }
+
+    // Skip aim this frame if still within reaction delay
+    if (reactionDelayUntil_.has_value()) {
+        auto now = std::chrono::steady_clock::now();
+        if (now < reactionDelayUntil_.value()) {
+            return;  // Human reaction time — skip this frame
+        }
+        reactionDelayUntil_ = std::nullopt;  // Delay elapsed, clear it
+    }
+
     // Calculate recoil-adjusted coordinates
     int recoilOffset = CalculateRecoilOffset();
 
@@ -356,6 +376,17 @@ void LogicManager::ProcessTarget(const cv::Point& targetPoint) {
         }
 
         Move(aimPointValue);
+
+        // Timing jitter: add micro-delay when far from target for anti-ban
+        {
+            const float dx = static_cast<float>(targetPoint.x) - static_cast<float>(frameConfig_.capture.size) / 2.0f;
+            const float dy = static_cast<float>(targetPoint.y) - static_cast<float>(frameConfig_.capture.size) / 2.0f;
+            const float dist = std::sqrt(dx * dx + dy * dy);
+            if (dist > 10.0f) {
+                std::uniform_int_distribution<int> jitterDist(0, 2000);
+                std::this_thread::sleep_for(std::chrono::microseconds(jitterDist(aimRng_)));
+            }
+        }
     }
 }
 
@@ -377,6 +408,10 @@ void LogicManager::HandleNoTarget() {
     if (aimEventActive_) {
         aimEventActive_ = false;
     }
+
+    // Reset sticky aim & anti-ban state when target is lost
+    reactionDelayUntil_ = std::nullopt;
+    engagementTicks_ = 0;
 
     // No need to yield - next loop iteration will block efficiently in GetDetectionDataWait()
 }
@@ -650,10 +685,10 @@ std::optional<cv::Point2f> LogicManager::GetObjectDetectionAimPoint(const std::v
     for (const auto* det : candidates) {
         float distSq = getDistanceSquared(det);
 
-        // Check for previously tracked target (50% overlap threshold)
+        // Check for previously tracked target (30% overlap threshold for stickier tracking)
         if (hasRecentTarget) {
             float overlap = (det->bbox & lastTargetBbox_.value()).area() / static_cast<float>(det->bbox.area());
-            if (overlap > 0.5f) {
+            if (overlap > 0.3f) {
                 lastTrackedTarget = det;
                 lastTargetDistSq = distSq;
             }
@@ -665,9 +700,9 @@ std::optional<cv::Point2f> LogicManager::GetObjectDetectionAimPoint(const std::v
         }
     }
 
-    // Strong target persistence: only switch if new target is 3x closer
+    // Strong target persistence: only switch if new target is 5x closer
     if (lastTrackedTarget && bestTarget && lastTrackedTarget != bestTarget) {
-        if (bestDistSq >= lastTargetDistSq * 0.33f) { bestTarget = lastTrackedTarget; }
+        if (bestDistSq >= lastTargetDistSq * 0.2f) { bestTarget = lastTrackedTarget; }
     }
 
     if (!bestTarget) { return std::nullopt; }
@@ -1139,9 +1174,15 @@ std::optional<MovePoint> LogicManager::CalculateCoordinates(cv::Point2f target, 
         if (isTrueSilentMode || isSilentWithSmallMovement) { return MovePoint{std::lround(dx), std::lround(dy), true}; }
     }
 
-    // Apply deadzone - no movement if target is exactly 1 pixel from center in both axes
-    if (std::abs(dx) <= 2.0f && std::abs(dy) <= 2.0f) {
-        return MovePoint{0, 0};  // No movement in deadzone
+    // Adaptive deadzone: expand when actively tracking a close target
+    {
+        const float deadzoneRadius = (aimEventActive_ && (dx * dx + dy * dy) < 15.0f * 15.0f) ? 5.0f : 2.0f;
+        if (std::abs(dx) <= deadzoneRadius && std::abs(dy) <= deadzoneRadius) {
+            // Decay accumulators instead of keeping them (reduces drift)
+            accX_ *= 0.5f;
+            accY_ *= 0.5f;
+            return MovePoint{0, 0};  // No movement in deadzone
+        }
     }
 
     auto now = std::chrono::steady_clock::now();
@@ -1164,25 +1205,73 @@ std::optional<MovePoint> LogicManager::CalculateCoordinates(cv::Point2f target, 
     float smoothX = predSmoothX;
     float smoothY = predSmoothY + (recoilOffset > 0 ? 5.5f : 0.0f);
 
+    // Exponential smoothing near target: increase smoothing when very close
+    if (distance < 10.0f) {
+        const float t = 1.0f - distance / 10.0f;
+        const float proximityFactor = 1.0f + 3.0f * t * t;
+        smoothX *= proximityFactor;
+        smoothY *= proximityFactor;
+    }
+
+    /* ---------- AB Curves Trajectory Shaping ---------- */
+    // Apply perpendicular curve bias for more natural approach paths
+    float shapedDx = dx;
+    float shapedDy = dy;
+    if (aimEventActive_ && distance > 8.0f) {
+        const float perpX = -dy / distance;
+        const float perpY = dx / distance;
+        const float engageMaxDist = std::max(distance, 50.0f);
+        const float progress = 1.0f - (distance / engageMaxDist);
+        shapedDx += perpX * curveBias_ * (1.0f - progress);
+        shapedDy += perpY * curveBias_ * (1.0f - progress);
+    }
+
+    // Overshoot at start of engagement (first 5 ticks)
+    if (engagementTicks_ < 5) {
+        const float overshootFactor = std::lerp(1.25f, 1.0f, static_cast<float>(engagementTicks_) / 5.0f);
+        shapedDx *= overshootFactor;
+        shapedDy *= overshootFactor;
+        engagementTicks_++;
+    }
+
     /* ---------- Subpixel Accumulator (Shake-Free) ---------- */
 
     // Reset accumulators if inactive for too long (prevents drift)
     if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastAccResetTime_).count() > 1000) { accX_ = accY_ = 0.0f; }
     lastAccResetTime_ = now;
 
+    // Use shaped dx/dy for accumulator input
+    float accDeltaX = shapedDx;
+    float accDeltaY = shapedDy;
+
+    // Velocity dampening when very close to target
+    if (distance < 8.0f) {
+        const float dampFactor = std::max(0.3f, distance / 8.0f);
+        accDeltaX *= dampFactor;
+        accDeltaY *= dampFactor;
+    }
+
     // Clamp before smooth for accumulator (keeps distance/weight/booster calculations accurate)
     if (!recoilOffset) {
-        accX_ += std::clamp(dx, -40.0f, 40.0f) / smoothX;
-        accY_ += std::clamp(dy, -40.0f, 40.0f) / smoothY;
+        accX_ += std::clamp(accDeltaX, -40.0f, 40.0f) / smoothX;
+        accY_ += std::clamp(accDeltaY, -40.0f, 40.0f) / smoothY;
     } else {
-        accX_ += dx / smoothX;
-        accY_ += dy / smoothY;
+        accX_ += accDeltaX / smoothX;
+        accY_ += accDeltaY / smoothY;
+    }
+
+    // Smoothing noise: add gaussian noise when far from target for anti-ban
+    if (distance > 10.0f) {
+        std::normal_distribution<float> noiseDist(0.0f, 0.3f);
+        accX_ += noiseDist(aimRng_);
+        accY_ += noiseDist(aimRng_);
     }
 
     short moveX = 0, moveY = 0;
 
     // Hysteresis threshold to suppress micro-jitter
-    constexpr float moveThreshold = 0.75f;
+    // Increase threshold when tracking close target to reduce micro-corrections
+    const float moveThreshold = (aimEventActive_ && distance < 10.0f) ? 1.2f : 0.75f;
 
     if (std::abs(accX_) >= moveThreshold || std::abs(accY_) >= moveThreshold) {
         moveX = static_cast<short>(std::round(accX_));

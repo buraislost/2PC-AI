@@ -192,10 +192,8 @@ bool GpuClockManager::LoadNvml() {
         return true;
     }
 
-    s_nvmlModule = LoadLibraryA("nvml.dll");
-    if (!s_nvmlModule) {
-        s_nvmlModule = LoadLibraryA("C:\\Windows\\System32\\nvml.dll");
-    }
+    // Restrict the search to System32 to prevent DLL planting
+    s_nvmlModule = LoadLibraryExA("nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!s_nvmlModule) {
         if (logger_) logger_->warn("GpuClockManager: nvml.dll not found");
         return false;
@@ -285,9 +283,9 @@ bool GpuClockManager::LoadAdl() {
     }
 
     // Try to load atiadlxx.dll (64-bit) or atiadlxy.dll (32-bit)
-    s_adlModule = LoadLibraryA("atiadlxx.dll");
+    s_adlModule = LoadLibraryExA("atiadlxx.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!s_adlModule) {
-        s_adlModule = LoadLibraryA("atiadlxy.dll");
+        s_adlModule = LoadLibraryExA("atiadlxy.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
     if (!s_adlModule) {
         if (logger_) logger_->warn("GpuClockManager: AMD ADL library not found");

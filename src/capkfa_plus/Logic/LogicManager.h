@@ -430,6 +430,12 @@ private:
     abcurves::ABCurvesRenderer aimRenderer_;
     bool aimEventActive_ = false;  // true while tracking a target with AB Curves
 
+    // ========== Sticky Aim & Anti-ban State =========
+    std::optional<std::chrono::steady_clock::time_point> reactionDelayUntil_;  // reaction delay timestamp
+    int engagementTicks_ = 0;       // overshoot tick counter
+    float curveBias_ = 0.0f;        // AB Curves trajectory bias per engagement
+    std::mt19937 aimRng_{std::random_device{}()};  // RNG for aim humanization
+
     // ========== Axis History (1-second rolling window) =========
     std::deque<Kmbox::AxisState> axisHistory_;
     mutable std::mutex axisHistoryMutex_;
