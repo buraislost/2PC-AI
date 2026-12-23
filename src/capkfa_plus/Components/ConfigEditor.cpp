@@ -865,13 +865,15 @@ bool ConfigEditor::CaptureCards(RemoteConfig& draft) {
             break;
         case CaptureMode::UDP:
             c |= ui::RowText("Stream address", &cap.udp.uri, "udp://0.0.0.0:5000", 170.0f);
-            c |= ui::RowIntPair("Offset", "X", &cap.udp.offset_x, "Y", &cap.udp.offset_y, -4096, 4096);
+            c |= ui::RowIntPair("Offset", "X", &cap.udp.offset_x, "Y", &cap.udp.offset_y, 0, 4096);
             break;
         case CaptureMode::NDI:
-            c |= ui::RowIntPair("Offset", "X", &cap.ndi.offset_x, "Y", &cap.ndi.offset_y, -4096, 4096);
+            c |= ui::RowIntPair("Offset", "X", &cap.ndi.offset_x, "Y", &cap.ndi.offset_y, 0, 4096);
             break;
         case CaptureMode::Teleport:
-            c |= ui::RowIntPair("Offset", "X", &cap.teleport.offset_x, "Y", &cap.teleport.offset_y, -4096, 4096);
+            ui::Tip("Only connect to this sender. Leave empty to use the first one found.");
+            c |= ui::RowText("Sender IP", &cap.teleport.host, "any", 150.0f);
+            c |= ui::RowIntPair("Offset", "X", &cap.teleport.offset_x, "Y", &cap.teleport.offset_y, 0, 4096);
             break;
         case CaptureMode::WGC:
             ui::Tip("Requires Windows 11 build 22000+. Removes the yellow capture border.");

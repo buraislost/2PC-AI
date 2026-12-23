@@ -1,7 +1,3 @@
-//
-// Created by huuhait on 6/18/2025.
-//
-
 #include "KeyWatcher.h"
 #include "ConfigTypes.h"
 #include <windows.h>

@@ -175,8 +175,8 @@ void Application::RenderSidebar(ImVec2 pos, ImVec2 size) {
     // ---- brand: accent monogram, name, subtitle (drags the window)
     {
         ImFont* sf = fonts.strong;
-        dl->AddText(sf, sf->FontSize, ImVec2(pos.x + 18, pos.y + 21), theme::ACCENT, "C+");
-        dl->AddText(sf, sf->FontSize, ImVec2(pos.x + 52, pos.y + 15), theme::TEXT_STRONG, "CapkfaPlus");
+        dl->AddText(sf, sf->FontSize, ImVec2(pos.x + 18, pos.y + 21), theme::ACCENT, "B");
+        dl->AddText(sf, sf->FontSize, ImVec2(pos.x + 52, pos.y + 15), theme::TEXT_STRONG, "Bura");
         ImFont* hf = fonts.header;
         dl->AddText(hf, hf->FontSize, ImVec2(pos.x + 53, pos.y + 37), theme::TEXT_FAINT, "Aim assist suite");
         captionRects_.emplace_back(pos.x - vo.x, pos.y - vo.y, pos.x + size.x - vo.x, pos.y + kBrandH - vo.y);

@@ -4,6 +4,22 @@
 
 namespace capture {
 
+    // Stream address for logs: hides user:pass@ and drops the query string
+    static std::string RedactUri(const std::string& uri) {
+        std::string out = uri;
+        const size_t scheme = out.find("://");
+        const size_t start = scheme == std::string::npos ? 0 : scheme + 3;
+        const size_t at = out.rfind('@');
+        if (at != std::string::npos && at >= start) {
+            out.replace(start, at - start, "***");
+        }
+        const size_t query = out.find_first_of("?#", start);
+        if (query != std::string::npos) {
+            out.erase(query);
+        }
+        return out;
+    }
+
     NetworkCaptureSource::NetworkCaptureSource(spdlog::logger& logger, std::shared_ptr<FrameSlot> frameSlot)
         : CaptureSourceBase(logger, frameSlot) {
         avformat_network_init();
@@ -32,7 +48,7 @@ namespace capture {
     }
 
     std::string NetworkCaptureSource::GetSourceName() const {
-        return config_.capture.udp.uri;
+        return RedactUri(config_.capture.udp.uri);
     }
 
     bool NetworkCaptureSource::Connect() {
@@ -82,7 +98,7 @@ namespace capture {
 
         isConnected_ = true;
         consecutiveErrors_ = 0;
-        logger_.info("Successfully connected to stream: {}", config_.capture.udp.uri);
+        logger_.info("Successfully connected to stream: {}", RedactUri(config_.capture.udp.uri));
         return true;
     }
 

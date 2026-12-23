@@ -306,7 +306,6 @@ private:
     int Fov() const;
     bool IsV4l() const;
     bool IsLeftDown() const;
-    void SaveDevFrame(const std::vector<Detection>& detections, const cv::Mat& frame, const std::string& reason);
     bool IsAimKeyDown() const {
         return keyWatcher_->IsAimKeyDown();
     }

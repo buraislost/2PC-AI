@@ -257,6 +257,7 @@ struct NDIInner {
 };
 
 struct TeleportInner {
+    std::string host;  // only accept this sender's IPv4 address; empty = any
     int32_t offset_x = 0;
     int32_t offset_y = 0;
 

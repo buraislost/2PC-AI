@@ -89,37 +89,22 @@ BOOL WINAPI ConsoleCtrlHandler(DWORD ctrlType) {
     return TRUE;
 }
 
-// Check if running as administrator
-bool IsRunningAsAdmin() {
-    BOOL isAdmin = FALSE;
-    PSID adminGroup = NULL;
-
-    SID_IDENTIFIER_AUTHORITY ntAuthority = SECURITY_NT_AUTHORITY;
-    if (AllocateAndInitializeSid(&ntAuthority, 2,
-            SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
-            0, 0, 0, 0, 0, 0, &adminGroup)) {
-        CheckTokenMembership(NULL, adminGroup, &isAdmin);
-        FreeSid(adminGroup);
-    }
-
-    return isAdmin == TRUE;
-}
-
 // Main application logic with DirectX 11 + ImGui
 int RunApplication() {
 #ifdef ENABLE_CONSOLE
     // Keep the console allocated (for SetConsoleCtrlHandler) but invisible
     ::ShowWindow(::GetConsoleWindow(), SW_HIDE);
 #endif
-    // Admin check disabled for development — GPU clock locking will be unavailable
-    // if (!IsRunningAsAdmin()) { ... }
-
     auto logger = spdlog::default_logger();
+#ifdef NDEBUG
+    logger->set_level(spdlog::level::info);
+#else
     logger->set_level(spdlog::level::trace);
+#endif
 
     g_logger = logger.get();
 
-    logger->info("CapkfaPlus starting...");
+    logger->info("Bura starting...");
 
     // Set Windows timer resolution to 1ms for accurate sleep_for() timing
     MMRESULT timerResult = timeBeginPeriod(1);
@@ -129,7 +114,7 @@ int RunApplication() {
         logger->warn("Failed to set high-resolution timer");
     }
 
-    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, GetModuleHandle(nullptr), nullptr, ::LoadCursor(nullptr, IDC_ARROW), nullptr, nullptr, L"CapkfaPlus", nullptr };
+    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, GetModuleHandle(nullptr), nullptr, ::LoadCursor(nullptr, IDC_ARROW), nullptr, nullptr, L"Bura", nullptr };
     ::RegisterClassExW(&wc);
 
     // Centre on the primary work area
@@ -137,7 +122,7 @@ int RunApplication() {
     ::SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     const int winX = work.left + std::max(0, static_cast<int>((work.right - work.left) - kWindowWidth) / 2);
     const int winY = work.top + std::max(0, static_cast<int>((work.bottom - work.top) - kWindowHeight) / 2);
-    g_hWnd = ::CreateWindowExW(WS_EX_LAYERED, wc.lpszClassName, L"CapkfaPlus", kWindowStyle, winX, winY, kWindowWidth, kWindowHeight, nullptr, nullptr, wc.hInstance, nullptr);
+    g_hWnd = ::CreateWindowExW(WS_EX_LAYERED, wc.lpszClassName, L"Bura", kWindowStyle, winX, winY, kWindowWidth, kWindowHeight, nullptr, nullptr, wc.hInstance, nullptr);
     MakeTransparentWindow(g_hWnd);
 
     // Hide window from screen capture / streaming / screenshots (stealth mode)
@@ -169,7 +154,7 @@ int RunApplication() {
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     nid.uCallbackMessage = WM_TRAYICON;
     nid.hIcon = ::LoadIcon(NULL, IDI_APPLICATION);
-    wcscpy_s(nid.szTip, L"CapkfaPlus");
+    wcscpy_s(nid.szTip, L"Bura");
     ::Shell_NotifyIconW(NIM_ADD, &nid);
 
     // Setup Dear ImGui context
@@ -187,7 +172,7 @@ int RunApplication() {
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
 
     try {
-        // Initialize capkfa-plus backend systems
+        // Initialize Bura backend systems
         std::shared_ptr<FrameSlot> frameSlot = std::make_shared<FrameSlot>();
         std::shared_ptr<OverlaySlot> overlaySlot = std::make_shared<OverlaySlot>();
         std::shared_ptr<DetectionSlot> detectionSlot = std::make_shared<DetectionSlot>();

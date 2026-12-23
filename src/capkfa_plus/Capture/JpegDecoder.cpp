@@ -1,8 +1,12 @@
 #include "JpegDecoder.h"
 #include <turbojpeg.h>
+#include <algorithm>
 #include <cstring>
 
 namespace capture {
+
+// Largest JPEG side accepted from a stream (bounds the temp buffer size)
+static constexpr int MAX_JPEG_DIMENSION = 8192;
 
 JpegDecoder::JpegDecoder() {
     handle_ = tjInitTransform();  // Supports both tjTransform and tjDecompress2
@@ -81,6 +85,16 @@ bool JpegDecoder::DecodeAndCrop(const uint8_t* data, size_t size, uint8_t* outpu
         return false;
     }
 
+    // Reject sizes the buffers can't hold
+    if (jpegWidth <= 0 || jpegHeight <= 0 ||
+        jpegWidth > MAX_JPEG_DIMENSION || jpegHeight > MAX_JPEG_DIMENSION) {
+        return false;
+    }
+    if (outputWidth <= 0 || outputHeight <= 0 ||
+        outputWidth > jpegWidth || outputHeight > jpegHeight) {
+        return false;
+    }
+
     // Fast path: if JPEG matches output size exactly, decode directly
     if (jpegWidth == outputWidth && jpegHeight == outputHeight) {
         return Decode(data, size, output, outputWidth, outputHeight, false);
@@ -98,14 +112,12 @@ bool JpegDecoder::DecodeAndCrop(const uint8_t* data, size_t size, uint8_t* outpu
         }
     }
 
-    // Validate crop bounds
-    if (actualOffsetX + outputWidth > jpegWidth ||
-        actualOffsetY + outputHeight > jpegHeight) {
-        return false;
-    }
+    // Keep the crop inside the image
+    actualOffsetX = std::clamp(actualOffsetX, 0, jpegWidth - outputWidth);
+    actualOffsetY = std::clamp(actualOffsetY, 0, jpegHeight - outputHeight);
 
     // Ensure temp buffer is large enough
-    size_t fullSize = jpegWidth * jpegHeight * 3;
+    size_t fullSize = static_cast<size_t>(jpegWidth) * jpegHeight * 3;
     if (tempBufferSize_ < fullSize) {
         tempBuffer_ = std::make_unique<uint8_t[]>(fullSize + 32);
         tempBufferSize_ = fullSize;
@@ -132,6 +144,13 @@ bool JpegDecoder::DecodeScaledCrop(const uint8_t* data, size_t size, uint8_t* ou
                                    int outputWidth, int outputHeight,
                                    int srcWidth, int srcHeight) {
     if (!handle_ || !data || size == 0 || !output) {
+        return false;
+    }
+
+    // Reject sizes the buffers can't hold
+    if (srcWidth > MAX_JPEG_DIMENSION || srcHeight > MAX_JPEG_DIMENSION ||
+        outputWidth <= 0 || outputHeight <= 0 ||
+        outputWidth > srcWidth || outputHeight > srcHeight) {
         return false;
     }
 

@@ -59,11 +59,28 @@ void KmBoxDevice::connect() {
 }
 
 void KmBoxDevice::disconnect() {
+    // Always join the monitor thread, even when the device is already gone.
+    // Must not be called from a monitor callback (the thread can't join itself).
+    monitorThreadRunning_ = false;
+    if (monitorThread_.joinable()) {
+        monitorThread_.join();
+    }
+
     if (!connected_) return;
 
     if (connectionData_->monitoring) {
-        disableMonitoring();
+        try {
+            disableMonitoring();
+        } catch (const KmBoxException&) {
+            // Device unreachable: the local listener is closed either way
+        }
+        connectionData_->monitoring = false;
     }
+
+    // Release any masks so the physical keyboard/mouse is not left blocked
+    try {
+        kmNet_unmask_all();
+    } catch (...) {}
 
     connected_ = false;
     connectionData_->initialized = false;
@@ -305,18 +322,6 @@ void KmBoxDevice::unmaskAll() {
     handleError(result, "unmaskAll");
 }
 
-void KmBoxDevice::setNetworkConfig(const std::string& ip, unsigned short port) {
-    checkConnection();
-    int result = kmNet_setconfig(const_cast<char*>(ip.c_str()), port);
-    handleError(result, "setNetworkConfig");
-}
-
-void KmBoxDevice::enableDebug(short port, bool enable) {
-    checkConnection();
-    int result = kmNet_debug(port, enable ? 1 : 0);
-    handleError(result, "enableDebug");
-}
-
 void KmBoxDevice::setLcdColor(unsigned short rgb565) {
     checkConnection();
     int result = kmNet_lcd_color(rgb565);
@@ -343,6 +348,7 @@ std::string KmBoxDevice::getErrorMessage(int errorCode) {
         {-8997, "Socket receive timeout"},
         {-8996, "Command error"},
         {-8995, "Timestamp error"},
+        {-8994, "Invalid IP address, port or MAC"},
         {0, "Success"},
         {1, "USB device send timeout"}
     };
@@ -370,10 +376,12 @@ void KmBoxDevice::handleError(int result, const std::string& operation) const {
 
 // Callback support implementation
 void KmBoxDevice::AddButtonStateChangeCallback(StateChangeCallback callback) {
+    std::lock_guard<std::mutex> lock(stateMutex_);
     buttonCallbacks_.push_back(callback);
 }
 
 void KmBoxDevice::AddKeyStateChangeCallback(StateChangeCallback callback) {
+    std::lock_guard<std::mutex> lock(stateMutex_);
     keyCallbacks_.push_back(callback);
 }
 
@@ -399,10 +407,12 @@ void KmBoxDevice::stopMonitoringThread() {
 }
 
 std::map<int, bool> KmBoxDevice::GetButtonStates() const {
+    std::lock_guard<std::mutex> lock(stateMutex_);
     return currentButtonStates_;
 }
 
 std::map<int, bool> KmBoxDevice::GetKeyStates() const {
+    std::lock_guard<std::mutex> lock(stateMutex_);
     return currentKeyStates_;
 }
 
@@ -426,20 +436,25 @@ void KmBoxDevice::monitorThreadFunction() {
             }
 
             // Check if button states changed
-            if (newButtonStates != currentButtonStates_) {
-                currentButtonStates_ = newButtonStates;
-                // Notify all button callbacks
-                for (const auto& callback : buttonCallbacks_) {
-                    if (callback) {
-                        callback(currentButtonStates_);
-                    }
+            std::vector<StateChangeCallback> buttonCallbacks;
+            {
+                std::lock_guard<std::mutex> lock(stateMutex_);
+                if (newButtonStates != currentButtonStates_) {
+                    currentButtonStates_ = newButtonStates;
+                    buttonCallbacks = buttonCallbacks_;
+                }
+            }
+            // Notify all button callbacks (outside the lock)
+            for (const auto& callback : buttonCallbacks) {
+                if (callback) {
+                    callback(newButtonStates);
                 }
             }
 
             // Check key states (common keys)
             std::map<int, bool> newKeyStates;
             // Check common keys (A-Z, 0-9, etc.)
-            for (int key = 0x30; key <= 0x5A; ++key) {  // 0-9, A-Z
+            for (int key = 0x04; key <= 0x65; ++key) {  // HID usage codes: letters, digits, space, arrows, etc.
                 bool pressed = isKeyPressed(key);
                 if (pressed) {
                     newKeyStates[key] = true;
@@ -447,13 +462,18 @@ void KmBoxDevice::monitorThreadFunction() {
             }
 
             // Check if key states changed
-            if (newKeyStates != currentKeyStates_) {
-                currentKeyStates_ = newKeyStates;
-                // Notify all key callbacks
-                for (const auto& callback : keyCallbacks_) {
-                    if (callback) {
-                        callback(currentKeyStates_);
-                    }
+            std::vector<StateChangeCallback> keyCallbacks;
+            {
+                std::lock_guard<std::mutex> lock(stateMutex_);
+                if (newKeyStates != currentKeyStates_) {
+                    currentKeyStates_ = newKeyStates;
+                    keyCallbacks = keyCallbacks_;
+                }
+            }
+            // Notify all key callbacks (outside the lock)
+            for (const auto& callback : keyCallbacks) {
+                if (callback) {
+                    callback(newKeyStates);
                 }
             }
 

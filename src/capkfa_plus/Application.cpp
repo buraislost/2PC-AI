@@ -31,6 +31,7 @@ Application::Application(spdlog::logger& logger,
 
 Application::~Application() {
     Stop();
+    if (applyThread_.joinable()) applyThread_.join();
 }
 
 bool Application::Start() {

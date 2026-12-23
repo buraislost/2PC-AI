@@ -227,14 +227,6 @@ void Kmbox::ProcessReadBuffer(std::size_t bytes_transferred) {
     std::istream stream(&read_buffer_);
     stream.read(reinterpret_cast<char*>(data.data()), bytes_transferred);
 
-    // Log received buffer as hex bytes (for debugging)
-    std::string hex_dump;
-    for (size_t i = 0; i < data.size(); ++i) {
-        char buf[8];
-        snprintf(buf, sizeof(buf), "%02X ", data[i]);
-        hex_dump += buf;
-    }
-
     ProcessBinaryData(data);
 }
 

@@ -95,6 +95,7 @@ private:
     // Constants
     static constexpr int MAX_JPEG_SIZE = 10 * 1024 * 1024;
     static constexpr int DISCOVERY_PORT = 9999;
+    static constexpr size_t MAX_DISCOVERED_SERVICES = 32;
     static constexpr char MULTICAST_ADDRESS[] = "239.255.255.250";
 };
 

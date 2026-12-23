@@ -3,6 +3,9 @@
 #include <chrono>
 #include <thread>
 
+// Minimum time between logged network command failures
+constexpr int64_t kNetErrorLogIntervalMs = 2000;
+
 Km::Km(spdlog::logger& logger) : logger_(logger) {}
 
 void Km::Initialize(config::Commander commanderConfig) {
@@ -36,7 +39,7 @@ void Km::Initialize(config::Commander commanderConfig) {
         newSerial->Initialize();
         break;
     case config::CommanderMode::NET:
-        logger_.info("Km: connecting network device {}:{}", commanderConfig.ip, commanderConfig.port);
+        logger_.info("Km: connecting network device");
         newNet = createKmBoxDevice(commanderConfig.ip, std::to_string(commanderConfig.port), commanderConfig.uuid);
         newNet->connect();
         newNet->startMonitoringThread(9000);
@@ -65,6 +68,7 @@ void Km::Initialize(config::Commander commanderConfig) {
     serial_ = std::move(newSerial);
     net_ = std::move(newNet);
     medius_ = std::move(newMedius);
+    netReleaseAttempted_ = false;
     AttachCallbacks();
     logger_.info("Km initialized");
 }
@@ -152,12 +156,37 @@ std::map<int, bool> Km::GetKeyStates() const {
     return {};
 }
 
+void Km::RunNet(const char* operation, const std::function<void(KmBoxDevice&)>& command) {
+    try {
+        command(*net_);
+        netReleaseAttempted_ = false;
+        return;
+    } catch (const KmBoxException& e) {
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        int64_t last = lastNetErrorMs_.load();
+        if (now - last >= kNetErrorLogIntervalMs && lastNetErrorMs_.compare_exchange_strong(last, now)) {
+            logger_.warn("Km: network {} failed: {}", operation, e.what());
+        }
+    }
+
+    // The reply is lost, not necessarily the command: don't leave a button held
+    if (netReleaseAttempted_.exchange(true)) return;
+    for (auto button : {KmBoxDevice::MouseButton::Left, KmBoxDevice::MouseButton::Right}) {
+        try {
+            net_->releaseMouseButton(button);
+        } catch (const KmBoxException&) {
+            // Still unreachable
+        }
+    }
+}
+
 void Km::Move(cv::Point point) {
     std::shared_lock<std::shared_mutex> lock(deviceMutex_);
     if (activeMode_ == config::CommanderMode::COM && serial_) {
         serial_->MoveAsync(point.x, point.y);
     } else if (activeMode_ == config::CommanderMode::NET && net_) {
-        net_->moveMouseRelative(point.x, point.y);
+        RunNet("move", [&](KmBoxDevice& net) { net.moveMouseRelative(point.x, point.y); });
     } else if (activeMode_ == config::CommanderMode::Medius && medius_) {
         medius_->MoveRelative(point.x, point.y);
     }
@@ -168,7 +197,7 @@ void Km::LockMx(bool state) {
     if (activeMode_ == config::CommanderMode::COM && serial_) {
         serial_->LockMxAsync(state);
     } else if (activeMode_ == config::CommanderMode::NET && net_) {
-        net_->maskMouseX(state);
+        RunNet("mask X", [&](KmBoxDevice& net) { net.maskMouseX(state); });
     } else if (activeMode_ == config::CommanderMode::Medius && medius_) {
         medius_->MaskMouseX(state);
     }
@@ -179,7 +208,7 @@ void Km::LockMy(bool state) {
     if (activeMode_ == config::CommanderMode::COM && serial_) {
         serial_->LockMyAsync(state);
     } else if (activeMode_ == config::CommanderMode::NET && net_) {
-        net_->maskMouseY(state);
+        RunNet("mask Y", [&](KmBoxDevice& net) { net.maskMouseY(state); });
     } else if (activeMode_ == config::CommanderMode::Medius && medius_) {
         medius_->MaskMouseY(state);
     }
@@ -190,15 +219,17 @@ void Km::LockButton(const std::string& button, bool state) {
     if (activeMode_ == config::CommanderMode::COM && serial_) {
         serial_->LockButtonAsync(button, state);
     } else if (activeMode_ == config::CommanderMode::NET && net_) {
-        if (button == "ms1") {
-            net_->maskMouseButton(KmBoxDevice::MouseButton::Side1, state);
-        } else if (button == "ms2") {
-            net_->maskMouseButton(KmBoxDevice::MouseButton::Side2, state);
-        } else if (button == "ml") {
-            net_->maskMouseButton(KmBoxDevice::MouseButton::Left, state);
-        } else if (button == "mr") {
-            net_->maskMouseButton(KmBoxDevice::MouseButton::Right, state);
-        }
+        RunNet("mask button", [&](KmBoxDevice& net) {
+            if (button == "ms1") {
+                net.maskMouseButton(KmBoxDevice::MouseButton::Side1, state);
+            } else if (button == "ms2") {
+                net.maskMouseButton(KmBoxDevice::MouseButton::Side2, state);
+            } else if (button == "ml") {
+                net.maskMouseButton(KmBoxDevice::MouseButton::Left, state);
+            } else if (button == "mr") {
+                net.maskMouseButton(KmBoxDevice::MouseButton::Right, state);
+            }
+        });
     } else if (activeMode_ == config::CommanderMode::Medius && medius_) {
         int id = -1;
         if (button == "ml") id = 0;
@@ -214,11 +245,13 @@ void Km::LockKey(const int& key, bool state) {
     if (activeMode_ == config::CommanderMode::COM && serial_) {
         serial_->LockKeyAsync(key, state);
     } else if (activeMode_ == config::CommanderMode::NET && net_) {
-        if (state) {
-            net_->maskKey(key);
-        } else {
-            net_->unmaskKey(key);
-        }
+        RunNet("mask key", [&](KmBoxDevice& net) {
+            if (state) {
+                net.maskKey(key);
+            } else {
+                net.unmaskKey(key);
+            }
+        });
     } else if (activeMode_ == config::CommanderMode::Medius && medius_) {
         medius_->MaskKey(key, state);
     }
@@ -266,11 +299,13 @@ void Km::Left(bool state) {
     if (activeMode_ == config::CommanderMode::COM && serial_) {
         serial_->LeftAsync(state);
     } else if (activeMode_ == config::CommanderMode::NET && net_) {
-        if (state) {
-            net_->pressMouseButton(KmBoxDevice::MouseButton::Left);
-        } else {
-            net_->releaseMouseButton(KmBoxDevice::MouseButton::Left);
-        }
+        RunNet("left button", [&](KmBoxDevice& net) {
+            if (state) {
+                net.pressMouseButton(KmBoxDevice::MouseButton::Left);
+            } else {
+                net.releaseMouseButton(KmBoxDevice::MouseButton::Left);
+            }
+        });
     } else if (activeMode_ == config::CommanderMode::Medius && medius_) {
         if (state) medius_->PressButton(0);
         else medius_->ReleaseButton(0);
@@ -282,11 +317,13 @@ void Km::Right(bool state) {
     if (activeMode_ == config::CommanderMode::COM && serial_) {
         serial_->RightAsync(state);
     } else if (activeMode_ == config::CommanderMode::NET && net_) {
-        if (state) {
-            net_->pressMouseButton(KmBoxDevice::MouseButton::Right);
-        } else {
-            net_->releaseMouseButton(KmBoxDevice::MouseButton::Right);
-        }
+        RunNet("right button", [&](KmBoxDevice& net) {
+            if (state) {
+                net.pressMouseButton(KmBoxDevice::MouseButton::Right);
+            } else {
+                net.releaseMouseButton(KmBoxDevice::MouseButton::Right);
+            }
+        });
     } else if (activeMode_ == config::CommanderMode::Medius && medius_) {
         if (state) medius_->PressButton(1);
         else medius_->ReleaseButton(1);

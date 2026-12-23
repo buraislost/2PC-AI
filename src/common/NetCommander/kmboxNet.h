@@ -76,6 +76,7 @@ enum
 	err_net_rx_timeout,		//socket接收超时
 	err_net_cmd,			//命令错误
 	err_net_pts,			//时间戳错误
+	err_net_param,			//invalid IP, port or MAC argument
 	success = 0,				//正常执行
 	usb_dev_tx_timeout,		//USB devic发送失败
 };
@@ -127,8 +128,6 @@ int kmNet_unmask_all();					//解除屏蔽所有已经设置的物理屏蔽
 
 //配置类函数
 int kmNet_reboot(void);
-int kmNet_setconfig(char* ip, unsigned short port);		  //配置盒子IP地址
-int kmNet_debug(short port, char enable);				  //调试使能
 int kmNet_lcd_color(unsigned short rgb565);				  //将整个LCD屏幕用指定颜色填充。 清屏可以用黑色
 int kmNet_lcd_picture_bottom(unsigned char* buff_128_80); //下半部分显示128x80图片
 int kmNet_lcd_picture(unsigned char* buff_128_160);		  //整屏显示128x160图片

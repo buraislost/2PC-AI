@@ -7,6 +7,7 @@
 #include <map>
 #include <vector>
 #include <thread>
+#include <mutex>
 #include <atomic>
 
 // Forward declarations to avoid exposing C interface
@@ -109,10 +110,6 @@ public:
     void unmaskKey(int virtualKey);
     void unmaskAll();
 
-    // Configuration
-    void setNetworkConfig(const std::string& ip, unsigned short port);
-    void enableDebug(short port, bool enable);
-
     // Display operations
     void setLcdColor(unsigned short rgb565);
     void displayLcdPicture(unsigned char* buffer128x160);
@@ -131,12 +128,13 @@ private:
     Config config_;
 
     // Callback support
+    mutable std::mutex stateMutex_;  // guards the callback lists and the current states
     std::vector<StateChangeCallback> buttonCallbacks_;
     std::vector<StateChangeCallback> keyCallbacks_;
     std::thread monitorThread_;
     std::atomic<bool> monitorThreadRunning_{false};
-    mutable std::map<int, bool> currentButtonStates_;
-    mutable std::map<int, bool> currentKeyStates_;
+    std::map<int, bool> currentButtonStates_;
+    std::map<int, bool> currentKeyStates_;
 };
 
 // Convenience function for easy initialization

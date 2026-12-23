@@ -1,6 +1,8 @@
 #ifndef KM_H
 #define KM_H
 
+#include <atomic>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -51,6 +53,10 @@ public:
 private:
     void AttachCallbacks();  // requires deviceMutex_ held exclusively
 
+    // Runs a command on net_ (requires deviceMutex_ held). A failed command is
+    // logged and dropped so a timeout can't take down the calling thread.
+    void RunNet(const char* operation, const std::function<void(KmBoxDevice&)>& command);
+
     spdlog::logger& logger_;
     config::Commander config_;
 
@@ -60,6 +66,9 @@ private:
     std::unique_ptr<Kmbox> serial_;         // COM / serial mode
     std::unique_ptr<KmBoxDevice> net_;      // network mode
     std::unique_ptr<MediusDevice> medius_;  // Medius firmware mode
+
+    std::atomic<int64_t> lastNetErrorMs_{0};       // rate limits the network error log
+    std::atomic<bool> netReleaseAttempted_{false};  // one button release per outage
 
     std::mutex callbackMutex_;
     std::vector<StateChangeCallback> buttonCallbacks_;

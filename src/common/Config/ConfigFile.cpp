@@ -1,5 +1,6 @@
 #include "ConfigFile.h"
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 
@@ -118,7 +119,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Model, name, side, mode, backend
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Mode, type, model, color_profile)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(UDPInner, uri, offset_x, offset_y)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(NDIInner, offset_x, offset_y)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TeleportInner, offset_x, offset_y)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TeleportInner, host, offset_x, offset_y)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CaptureCardInner, width, height, color_format)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(WGCInner, disable_border)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Capture, size, mode, udp, ndi, teleport, capture_card, wgc)
@@ -269,6 +270,16 @@ void NormalizeModel(Model& m) {
     if (!cm.body_ids.empty()) cm.body.id = cm.body_ids.front();
 }
 
+// Keeps hand-edited values inside the ranges the settings pages allow.
+static void ClampConfig(RemoteConfig& c) {
+    c.capture.size = std::clamp(c.capture.size, 64, 1024);
+    for (int32_t* offset : {&c.capture.udp.offset_x, &c.capture.udp.offset_y, &c.capture.ndi.offset_x,
+                            &c.capture.ndi.offset_y, &c.capture.teleport.offset_x, &c.capture.teleport.offset_y}) {
+        *offset = std::clamp(*offset, 0, 4096);
+    }
+    c.commander.port = std::clamp(c.commander.port, 1, 65535);
+}
+
 // ---------------------------------------------------------------- files
 
 std::filesystem::path DefaultConfigPath() {
@@ -305,6 +316,7 @@ bool LoadConfigFile(const std::filesystem::path& path, RemoteConfig& out, std::s
         merged.merge_patch(j);
         out = merged.get<RemoteConfig>();
         NormalizeModel(out.mode.model);
+        ClampConfig(out);
         return true;
     } catch (const std::exception& e) {
         error = e.what();

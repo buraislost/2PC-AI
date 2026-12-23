@@ -18,17 +18,26 @@ TeleportCaptureSource::TeleportCaptureSource(spdlog::logger& logger, std::shared
 
 TeleportCaptureSource::~TeleportCaptureSource()
 {
+    Stop();
     Disconnect();
 
-    if (discoveryRunning_) {
-        discoveryRunning_ = false;
-        if (discoveryThread_.joinable()) {
-            discoveryThread_.join();
-        }
+    discoveryRunning_ = false;
+    if (discoveryThread_.joinable()) {
+        discoveryThread_.join();
     }
 
+    // The discovery thread owns this socket until it has been joined
 #ifdef _WIN32
+    if (discoverySocket_ != INVALID_SOCKET) {
+        closesocket(discoverySocket_);
+        discoverySocket_ = INVALID_SOCKET;
+    }
     WSACleanup();
+#else
+    if (discoverySocket_ >= 0) {
+        close(discoverySocket_);
+        discoverySocket_ = -1;
+    }
 #endif
 }
 
@@ -138,18 +147,10 @@ void TeleportCaptureSource::Disconnect()
         closesocket(tcpSocket_);
         tcpSocket_ = INVALID_SOCKET;
     }
-    if (discoverySocket_ != INVALID_SOCKET) {
-        closesocket(discoverySocket_);
-        discoverySocket_ = INVALID_SOCKET;
-    }
 #else
     if (tcpSocket_ >= 0) {
         close(tcpSocket_);
         tcpSocket_ = -1;
-    }
-    if (discoverySocket_ >= 0) {
-        close(discoverySocket_);
-        discoverySocket_ = -1;
     }
 #endif
 }
@@ -254,6 +255,14 @@ bool TeleportCaptureSource::ReceiveFrame()
 
 void TeleportCaptureSource::DiscoveryThread()
 {
+    // Optional sender filter: only accept announcements from this address
+    const std::string& host = config_.capture.teleport.host;
+    in_addr allowedAddr{};
+    if (!host.empty() && inet_pton(AF_INET, host.c_str(), &allowedAddr) != 1) {
+        logger_.error("Teleport host '{}' is not an IPv4 address, discovery not started", host);
+        return;
+    }
+
     logger_.info("Discovery started: {}:{}", MULTICAST_ADDRESS, DISCOVERY_PORT);
 
     // Create UDP socket
@@ -306,22 +315,28 @@ void TeleportCaptureSource::DiscoveryThread()
         return;
     }
 
-    // Set timeout
+    // Set timeout (also bounds how long the destructor waits for this thread)
+#ifdef _WIN32
+    DWORD ms = 500;
+    setsockopt(discoverySocket_, SOL_SOCKET, SO_RCVTIMEO, (const char*)&ms, sizeof(ms));
+#else
     struct timeval tv;
-    tv.tv_sec = 2;
-    tv.tv_usec = 0;
-    setsockopt(discoverySocket_, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
+    tv.tv_sec = 0;
+    tv.tv_usec = 500000;
+    setsockopt(discoverySocket_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
 
     // Listen for announcements
     char buffer[2048];
     sockaddr_in senderAddr{};
-    socklen_t senderAddrLen = sizeof(senderAddr);
 
     while (discoveryRunning_) {
+        socklen_t senderAddrLen = sizeof(senderAddr);
         int bytesReceived = recvfrom(discoverySocket_, buffer, sizeof(buffer) - 1, 0,
                                      (sockaddr*)&senderAddr, &senderAddrLen);
 
-        if (bytesReceived > 0) {
+        const bool senderAllowed = host.empty() || senderAddr.sin_addr.s_addr == allowedAddr.s_addr;
+        if (bytesReceived > 0 && senderAllowed) {
             buffer[bytesReceived] = '\0';
             std::string payload(buffer, bytesReceived);
 
@@ -354,7 +369,7 @@ void TeleportCaptureSource::DiscoveryThread()
             inet_ntop(AF_INET, &senderAddr.sin_addr, senderIP, sizeof(senderIP));
 
             // Check if name contains "OBS" (case-insensitive)
-            if (!name.empty() && port > 0) {
+            if (!name.empty() && port > 0 && port <= 65535) {
                 std::string nameLower = name;
                 std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(), ::tolower);
 
@@ -364,15 +379,18 @@ void TeleportCaptureSource::DiscoveryThread()
 
                     bool isNew = discoveredServices_.find(key) == discoveredServices_.end();
 
-                    TeleportService service;
-                    service.name = name;
-                    service.address = senderIP;
-                    service.port = port;
-                    service.lastSeen = std::chrono::steady_clock::now();
-                    discoveredServices_[key] = service;
+                    // Known services are refreshed; new ones only while there is room
+                    if (!isNew || discoveredServices_.size() < MAX_DISCOVERED_SERVICES) {
+                        TeleportService service;
+                        service.name = name;
+                        service.address = senderIP;
+                        service.port = port;
+                        service.lastSeen = std::chrono::steady_clock::now();
+                        discoveredServices_[key] = service;
 
-                    if (isNew) {
-                        logger_.info("Discovered: '{}' at {}:{}", name, senderIP, port);
+                        if (isNew) {
+                            logger_.info("Discovered: '{}' at {}:{}", name, senderIP, port);
+                        }
                     }
                 }
             } else {

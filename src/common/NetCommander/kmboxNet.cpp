@@ -1,6 +1,9 @@
 #include "kmboxNet.h"
 #include "HidTable.h"
+#include <ctype.h>
+#include <string.h>
 #include <time.h>
+#include <mutex>
 
 #define monitor_ok    2
 #define monitor_exit  0
@@ -14,6 +17,14 @@ soft_keyboard_t softkeyboard;			//软件键盘数据
 static int monitor_run = 0;				//物理键鼠监控是否运行
 static int mask_keyboard_mouse_flag = 0;//键鼠屏蔽状态
 static short monitor_port = 0;
+static unsigned long monitor_peer = 0;	//device address: monitor packets from other hosts are dropped
+static HANDLE handle_listen = NULL;		//listener thread
+
+static std::mutex g_io;					//guards tx, rx, softmouse, softkeyboard, the mask flag and the command socket
+static std::mutex g_hw;					//guards hw_mouse, hw_keyboard, monitor_run and sockMonitorfd
+
+#define net_timeout_ms       100		//reply timeout for normal commands
+#define net_slow_timeout_ms  1000		//reply timeout for connect, reboot and LCD commands
 
 
 #pragma pack(1)
@@ -75,6 +86,58 @@ int NetRxReturnHandle(client_tx* rx, client_tx* tx)		 //接收的内容
 
 }
 
+static void SetRecvTimeout(DWORD ms)
+{
+	setsockopt(sockClientfd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&ms, sizeof(ms));
+}
+
+//Closes the command socket (requires g_io)
+static void CloseClientSocket()
+{
+	if (sockClientfd != 0 && sockClientfd != INVALID_SOCKET)
+		closesocket(sockClientfd);
+	sockClientfd = 0;
+}
+
+//Sends the first length bytes of tx and waits for the matching reply. Stale replies
+//and packets from other hosts are discarded (requires g_io)
+static int NetTransact(int length, DWORD timeout = net_timeout_ms)
+{
+	if (sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv)) == SOCKET_ERROR)
+		return err_net_tx;
+	if (timeout != net_timeout_ms) SetRecvTimeout(timeout);
+	int result = err_net_rx_timeout;
+	const ULONGLONG deadline = GetTickCount64() + timeout;
+	do {
+		SOCKADDR_IN from;
+		int clen = sizeof(from);
+		int ret = recvfrom(sockClientfd, (char*)&rx, sizeof(rx), 0, (struct sockaddr*)&from, &clen);
+		if (ret < 0)
+		{
+			int err = WSAGetLastError();
+			if (err == WSAEMSGSIZE || err == WSAECONNRESET) continue;//oversized packet, or ICMP error from an earlier command
+			break;
+		}
+		if (ret < (int)sizeof(cmd_head_t)) continue;
+		if (from.sin_addr.s_addr != addrSrv.sin_addr.s_addr) continue;
+		if (rx.head.indexpts != tx.head.indexpts) continue;
+		result = NetRxReturnHandle(&rx, &tx);
+		break;
+	} while (GetTickCount64() < deadline);
+	if (timeout != net_timeout_ms) SetRecvTimeout(net_timeout_ms);
+	return result;
+}
+
+//StrToHex reads 8 hex characters: reject anything shorter
+static bool IsValidMac(const char* mac)
+{
+	for (int i = 0; i < 8; i++)
+	{
+		if (!isxdigit((unsigned char)mac[i])) return false;//also stops at the terminator
+	}
+	return true;
+}
+
 
 /*
 连接kmboxNet盒子输入参数分别是盒子
@@ -85,32 +148,38 @@ mac : 盒子的mac地址（显示屏幕上有显示，例如：12345）
 */
 int kmNet_init(char* ip, char* port, char* mac)
 {
+	std::lock_guard<std::mutex> lock(g_io);
 	WORD wVersionRequested;WSADATA wsaData;	int err;
+	unsigned long addr = inet_addr(ip);
+	int portNum = atoi(port);
+	if (addr == INADDR_NONE || portNum < 1 || portNum > 65535 || !IsValidMac(mac))
+		return err_net_param;
+	CloseClientSocket();//left over from a previous connection
 	wVersionRequested = MAKEWORD(1, 1);
 	err = WSAStartup(wVersionRequested, &wsaData);
 	if (err != 0) 		return err_creat_socket;
 	if (LOBYTE(wsaData.wVersion) != 1 || HIBYTE(wsaData.wVersion) != 1) {
-		WSACleanup(); sockClientfd = -1;
+		WSACleanup();
 		return err_net_version;
 	}
 	srand((unsigned)time(NULL));
 	sockClientfd = socket(AF_INET, SOCK_DGRAM, 0);
-	addrSrv.sin_addr.S_un.S_addr = inet_addr(ip);
+	if (sockClientfd == INVALID_SOCKET) {
+		sockClientfd = 0;
+		return err_creat_socket;
+	}
+	SetRecvTimeout(net_timeout_ms);
+	addrSrv.sin_addr.S_un.S_addr = addr;
 	addrSrv.sin_family = AF_INET;
-	addrSrv.sin_port = htons(atoi(port));//端口UUID[1]>>16高16位
+	addrSrv.sin_port = htons((u_short)portNum);//端口UUID[1]>>16高16位
 	tx.head.mac = StrToHex(mac, 4);		 //盒子的mac 固定 UUID[1]
 	tx.head.rand = rand();				 //随机值。后续可用于网络数据包加密。避免特征。先预留
 	tx.head.indexpts = 0;				 //指令统计值
 	tx.head.cmd = cmd_connect;			 //指令
+	mask_keyboard_mouse_flag = 0;				//new session: no masks active
 	memset(&softmouse, 0, sizeof(softmouse));	//软件鼠标数据清零
 	memset(&softkeyboard, 0, sizeof(softkeyboard));//软件鼠标数据清零
-	err = sendto(sockClientfd, (const char*)&tx, sizeof(cmd_head_t), 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	Sleep(20);//第一次连接可能时间比较久
-	int clen = sizeof(addrSrv);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&addrSrv, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(sizeof(cmd_head_t), net_slow_timeout_ms);//第一次连接可能时间比较久
 }
 
 /*
@@ -120,7 +189,7 @@ int kmNet_init(char* ip, char* port, char* mac)
 */
 int kmNet_mouse_move(short x, short y)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;				//指令统计值
 	tx.head.cmd = cmd_mouse_move;	//指令
@@ -129,15 +198,9 @@ int kmNet_mouse_move(short x, short y)
 	softmouse.y = y;
 	memcpy(&tx.cmd_mouse, &softmouse, sizeof(soft_mouse_t));
 	int length = sizeof(cmd_head_t) + sizeof(soft_mouse_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
 	softmouse.x = 0;
 	softmouse.y = 0;
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
@@ -149,7 +212,7 @@ isdown :0松开 ，1按下
 */
 int kmNet_mouse_left(int isdown)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;				//指令统计值
 	tx.head.cmd = cmd_mouse_left;	//指令
@@ -157,13 +220,7 @@ int kmNet_mouse_left(int isdown)
 	softmouse.button = (isdown ? (softmouse.button | 0x01) : (softmouse.button & (~0x01)));
 	memcpy(&tx.cmd_mouse, &softmouse, sizeof(soft_mouse_t));
 	int length = sizeof(cmd_head_t) + sizeof(soft_mouse_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 /*
@@ -173,7 +230,7 @@ isdown :0松开 ，1按下
 */
 int kmNet_mouse_middle(int isdown)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;				//指令统计值
 	tx.head.cmd = cmd_mouse_middle;	//指令
@@ -181,13 +238,7 @@ int kmNet_mouse_middle(int isdown)
 	softmouse.button = (isdown ? (softmouse.button | 0x04) : (softmouse.button & (~0x04)));
 	memcpy(&tx.cmd_mouse, &softmouse, sizeof(soft_mouse_t));
 	int length = sizeof(cmd_head_t) + sizeof(soft_mouse_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 /*
@@ -197,7 +248,7 @@ isdown :0松开 ，1按下
 */
 int kmNet_mouse_right(int isdown)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;				//指令统计值
 	tx.head.cmd = cmd_mouse_right;	//指令
@@ -205,19 +256,13 @@ int kmNet_mouse_right(int isdown)
 	softmouse.button = (isdown ? (softmouse.button | 0x02) : (softmouse.button & (~0x02)));
 	memcpy(&tx.cmd_mouse, &softmouse, sizeof(soft_mouse_t));
 	int length = sizeof(cmd_head_t) + sizeof(soft_mouse_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 //鼠标滚轮控制
 int kmNet_mouse_wheel(int wheel)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;				//指令统计值
 	tx.head.cmd = cmd_mouse_wheel;	//指令
@@ -226,13 +271,7 @@ int kmNet_mouse_wheel(int wheel)
 	memcpy(&tx.cmd_mouse, &softmouse, sizeof(soft_mouse_t));
 	int length = sizeof(cmd_head_t) + sizeof(soft_mouse_t);
 	softmouse.wheel = 0;
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
@@ -241,7 +280,7 @@ int kmNet_mouse_wheel(int wheel)
 */
 int kmNet_mouse_all(int button, int x, int y, int wheel)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;				//指令统计值
 	tx.head.cmd = cmd_mouse_wheel;	//指令
@@ -255,13 +294,7 @@ int kmNet_mouse_all(int button, int x, int y, int wheel)
 	softmouse.x = 0;
 	softmouse.y = 0;
 	softmouse.wheel = 0;
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 /*
@@ -273,7 +306,7 @@ ms是设置移动需要多少毫秒.注意ms给的值不要太小，太小一样
 */
 int kmNet_mouse_move_auto(int x, int y, int ms)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;				 //指令统计值
 	tx.head.cmd = cmd_mouse_automove;//指令
@@ -284,13 +317,7 @@ int kmNet_mouse_move_auto(int x, int y, int ms)
 	int length = sizeof(cmd_head_t) + sizeof(soft_mouse_t);
 	softmouse.x = 0;				//清零
 	softmouse.y = 0;				//清零
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
@@ -304,7 +331,7 @@ x2,y2	:控制点p2点坐标
 */
 int kmNet_mouse_move_beizer(int x, int y, int ms, int x1, int y1, int x2, int y2)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;			 //指令统计值
 	tx.head.cmd = cmd_bazerMove; //指令
@@ -319,19 +346,14 @@ int kmNet_mouse_move_beizer(int x, int y, int ms, int x1, int y1, int x2, int y2
 	int length = sizeof(cmd_head_t) + sizeof(soft_mouse_t);
 	softmouse.x = 0;
 	softmouse.y = 0;
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
 
 int kmNet_keydown(int vk_key)
 {
+	std::lock_guard<std::mutex> lock(g_io);
 	int i;
 	if (vk_key >= KEY_LEFTCONTROL && vk_key <= KEY_RIGHT_GUI)//控制键
 	{
@@ -364,24 +386,17 @@ int kmNet_keydown(int vk_key)
 			}
 		}
 		//队列已经满了 那么就剔除最开始的那个
-		memcpy(&softkeyboard.button[0], &softkeyboard.button[1], 10);
+		memmove(&softkeyboard.button[0], &softkeyboard.button[1], 9);
 		softkeyboard.button[9] = vk_key;
 	}
 KM_down_send:
-	int err;
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;				//指令统计值
 	tx.head.cmd = cmd_keyboard_all;	//指令
 	tx.head.rand = rand();			// 随机混淆值
 	memcpy(&tx.cmd_keyboard, &softkeyboard, sizeof(soft_keyboard_t));
 	int length = sizeof(cmd_head_t) + sizeof(soft_keyboard_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
@@ -389,6 +404,7 @@ KM_down_send:
 
 int kmNet_keyup(int vk_key)
 {
+	std::lock_guard<std::mutex> lock(g_io);
 	int i;
 	if (vk_key >= KEY_LEFTCONTROL && vk_key <= KEY_RIGHT_GUI)//控制键
 	{
@@ -410,84 +426,67 @@ int kmNet_keyup(int vk_key)
 		{
 			if (softkeyboard.button[i] == vk_key)// 队列里面已经有vk_key 
 			{
-				memcpy(&softkeyboard.button[i], &softkeyboard.button[i + 1], 10 - i);
+				memmove(&softkeyboard.button[i], &softkeyboard.button[i + 1], 9 - i);
 				softkeyboard.button[9] = 0;
 				goto KM_up_send;
 			}
 		}
 	}
 KM_up_send:
-	int err;
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;				//指令统计值
 	tx.head.cmd = cmd_keyboard_all;	//指令
 	tx.head.rand = rand();			// 随机混淆值
 	memcpy(&tx.cmd_keyboard, &softkeyboard, sizeof(soft_keyboard_t));
 	int length = sizeof(cmd_head_t) + sizeof(soft_keyboard_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
 //重启盒子
 int kmNet_reboot(void)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;				//指令统计值
 	tx.head.cmd = cmd_reboot;		//指令
 	tx.head.rand = rand();			// 随机混淆值
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
+	int err = NetTransact(length, net_slow_timeout_ms);
+	CloseClientSocket();
 	WSACleanup();
-	sockClientfd = -1;
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
-
+	return err;
 }
 
 
 
 //监听物理键鼠
-//static HANDLE handle_listen = NULL;
 DWORD WINAPI ThreadListenProcess(LPVOID lpParameter)
 {
-	WSADATA wsaData; int ret;
-	WSAStartup(MAKEWORD(1, 1), &wsaData);			//创建套接字，SOCK_DGRAM指明使用 UDP 协议
-	sockMonitorfd = socket(AF_INET, SOCK_DGRAM, 0);	//绑定套接字
-	sockaddr_in servAddr;
-	memset(&servAddr, 0, sizeof(servAddr));			//每个字节都用0填充
-	servAddr.sin_family		 = PF_INET;				//使用IPv4地址
-	servAddr.sin_addr.s_addr = INADDR_ANY;	        //自动获取IP地址
-	servAddr.sin_port = htons(monitor_port);		//监听端口
-	ret=bind(sockMonitorfd, (SOCKADDR*)&servAddr, sizeof(SOCKADDR));
-	SOCKADDR cliAddr;  //客户端地址信息
-	int nSize = sizeof(SOCKADDR);
+	SOCKET sock = (SOCKET)lpParameter;				//already bound by kmNet_monitor
 	char buff[1024];  //缓冲区
-	monitor_run = monitor_ok;
 	while (1) {
-		int ret=recvfrom(sockMonitorfd, buff, 1024, 0, &cliAddr, &nSize);	//阻塞读数据
-		if (ret > 0)
+		sockaddr_in from;  //sender
+		int nSize = sizeof(from);
+		int ret = recvfrom(sock, buff, sizeof(buff), 0, (SOCKADDR*)&from, &nSize);	//阻塞读数据
+		if (ret < 0 && WSAGetLastError() == WSAEMSGSIZE) continue;	//oversized packet
+		if (ret < 0) break;											//socket closed
+		if (from.sin_addr.s_addr != monitor_peer) continue;			//not from the device
+		if (ret < (int)(sizeof(hw_mouse) + sizeof(hw_keyboard))) continue;	//truncated or empty packet
+		std::lock_guard<std::mutex> hw(g_hw);
+		memcpy(&hw_mouse, buff, sizeof(hw_mouse));							//物理鼠标状态
+		memcpy(&hw_keyboard, &buff[sizeof(hw_mouse)], sizeof(hw_keyboard));	//物理键盘状态
+	}
+	{
+		std::lock_guard<std::mutex> hw(g_hw);
+		if (sockMonitorfd == sock)	//not closed by kmNet_monitor
 		{
-			memcpy(&hw_mouse, buff, sizeof(hw_mouse));							//物理鼠标状态
-			memcpy(&hw_keyboard, &buff[sizeof(hw_mouse)], sizeof(hw_keyboard));	//物理键盘状态
-		}
-		else
-		{
-			break;
+			closesocket(sock);
+			sockMonitorfd = 0;
+			monitor_run = 0;
 		}
 	}
-	monitor_run = 0;
-	sockMonitorfd = 0;
+	WSACleanup();
 	return 0;
 
 }
@@ -495,7 +494,7 @@ DWORD WINAPI ThreadListenProcess(LPVOID lpParameter)
 //使能键鼠监控  端口号取值范围是1024到49151
 int kmNet_monitor(short port)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;				//指令统计值
 	tx.head.cmd = cmd_monitor;		//指令
@@ -506,22 +505,65 @@ int kmNet_monitor(short port)
 	else
 		tx.head.rand = 0;	// 随机混淆值
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (sockMonitorfd > 0)	//关闭监听
-	{	closesocket(sockMonitorfd);
-		sockMonitorfd = 0;
-	}
-	if (port)
+	int err = NetTransact(length);
 	{
-		CreateThread(NULL, 0, ThreadListenProcess, NULL, 0, NULL);
+		std::lock_guard<std::mutex> hw(g_hw);
+		if (sockMonitorfd > 0)	//关闭监听
+		{
+			closesocket(sockMonitorfd);
+			sockMonitorfd = 0;
+		}
+		monitor_run = 0;
+	}
+	if (handle_listen)	//wait for the previous listener to exit
+	{
+		WaitForSingleObject(handle_listen, 1000);
+		CloseHandle(handle_listen);
+		handle_listen = NULL;
+	}
+	if (port && err == 0)
+	{
+		//bind here so a failure (port in use) is reported to the caller
+		WSADATA wsaData;
+		WSAStartup(MAKEWORD(1, 1), &wsaData);
+		SOCKET sock = socket(AF_INET, SOCK_DGRAM, 0);
+		if (sock == INVALID_SOCKET)
+		{
+			WSACleanup();
+			return err_creat_socket;
+		}
+		sockaddr_in servAddr;
+		memset(&servAddr, 0, sizeof(servAddr));
+		servAddr.sin_family		 = PF_INET;
+		servAddr.sin_addr.s_addr = INADDR_ANY;
+		servAddr.sin_port = htons(monitor_port);
+		if (bind(sock, (SOCKADDR*)&servAddr, sizeof(servAddr)) == SOCKET_ERROR)
+		{
+			closesocket(sock);
+			WSACleanup();
+			return err_creat_socket;
+		}
+		{
+			std::lock_guard<std::mutex> hw(g_hw);
+			memset(&hw_mouse, 0, sizeof(hw_mouse));
+			memset(&hw_keyboard, 0, sizeof(hw_keyboard));
+			sockMonitorfd = sock;
+			monitor_run = monitor_ok;
+		}
+		monitor_peer = addrSrv.sin_addr.s_addr;
+		handle_listen = CreateThread(NULL, 0, ThreadListenProcess, (LPVOID)sock, 0, NULL);
+		if (!handle_listen)
+		{
+			std::lock_guard<std::mutex> hw(g_hw);
+			closesocket(sock);
+			sockMonitorfd = 0;
+			monitor_run = 0;
+			WSACleanup();
+			return err_creat_socket;
+		}
 	}
 	Sleep(10);//给点时间让线程先运行
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return err;
 }
 
 
@@ -534,6 +576,7 @@ int kmNet_monitor(short port)
 */
 int kmNet_monitor_mouse_left()
 {
+	std::lock_guard<std::mutex> hw(g_hw);
 	if (monitor_run != monitor_ok) return -1;
 	return (hw_mouse.buttons & 0x01) ? 1 : 0;
 }
@@ -547,6 +590,7 @@ int kmNet_monitor_mouse_left()
 */
 int kmNet_monitor_mouse_middle()
 {
+	std::lock_guard<std::mutex> hw(g_hw);
 	if (monitor_run != monitor_ok) return -1;
 	return (hw_mouse.buttons & 0x04) ? 1 : 0;
 }
@@ -559,6 +603,7 @@ int kmNet_monitor_mouse_middle()
 */
 int kmNet_monitor_mouse_right()
 {
+	std::lock_guard<std::mutex> hw(g_hw);
 	if (monitor_run != monitor_ok) return -1;
 	return (hw_mouse.buttons & 0x02) ? 1 : 0;
 }
@@ -572,6 +617,7 @@ int kmNet_monitor_mouse_right()
 */
 int kmNet_monitor_mouse_side1()
 {
+	std::lock_guard<std::mutex> hw(g_hw);
 	if (monitor_run != monitor_ok) return -1;
 	return (hw_mouse.buttons & 0x08) ? 1 : 0;
 }
@@ -584,6 +630,7 @@ int kmNet_monitor_mouse_side1()
 */
 int kmNet_monitor_mouse_side2()
 {
+	std::lock_guard<std::mutex> hw(g_hw);
 	if (monitor_run != monitor_ok) return -1;
 	return (hw_mouse.buttons & 0x10) ? 1 : 0;
 }
@@ -594,6 +641,7 @@ int kmNet_monitor_mouse_side2()
 int kmNet_monitor_keyboard(short  vkey)
 {
 	unsigned char vk_key = vkey & 0xff;
+	std::lock_guard<std::mutex> hw(g_hw);
 	if (monitor_run != monitor_ok) return -1;
 	if (vk_key >= KEY_LEFTCONTROL && vk_key <= KEY_RIGHT_GUI)//控制键
 	{
@@ -624,97 +672,54 @@ int kmNet_monitor_keyboard(short  vkey)
 }
 
 
-//开启盒子内部打印信息并发送到指定端口（调试使用）
-int kmNet_debug(short port, char enable)
-{
-	int err;
-	if (sockClientfd <= 0)		return err_creat_socket;
-	tx.head.indexpts++;					//指令统计值
-	tx.head.cmd = cmd_debug;			//指令
-	tx.head.rand = port | enable << 16;	// 随机混淆值
-	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
-
-}
-
 //屏蔽鼠标左键 
 int kmNet_mask_mouse_left(int enable)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;					//指令统计值
 	tx.head.cmd = cmd_mask_mouse;		//指令
 	tx.head.rand = enable ? (mask_keyboard_mouse_flag |= BIT0) : (mask_keyboard_mouse_flag &= ~BIT0);	// 屏蔽鼠标左键
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 //屏蔽鼠标右键 
 int kmNet_mask_mouse_right(int enable)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;					//指令统计值
 	tx.head.cmd = cmd_mask_mouse;		//指令
 	tx.head.rand = enable ? (mask_keyboard_mouse_flag |= BIT1) : (mask_keyboard_mouse_flag &= ~BIT1);	// 屏蔽鼠标左键
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
 //屏蔽鼠标中键 
 int kmNet_mask_mouse_middle(int enable)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;					//指令统计值
 	tx.head.cmd = cmd_mask_mouse;		//指令
 	tx.head.rand = enable ? (mask_keyboard_mouse_flag |= BIT2) : (mask_keyboard_mouse_flag &= ~BIT2);	// 屏蔽鼠标左键
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
 //屏蔽鼠标侧键键1 
 int kmNet_mask_mouse_side1(int enable)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;					//指令统计值
 	tx.head.cmd = cmd_mask_mouse;		//指令
 	tx.head.rand = enable ? (mask_keyboard_mouse_flag |= BIT3) : (mask_keyboard_mouse_flag &= ~BIT3);	// 屏蔽鼠标左键
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
@@ -722,164 +727,102 @@ int kmNet_mask_mouse_side1(int enable)
 //屏蔽鼠标侧键键2
 int kmNet_mask_mouse_side2(int enable)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;					//指令统计值
 	tx.head.cmd = cmd_mask_mouse;		//指令
 	tx.head.rand = enable ? (mask_keyboard_mouse_flag |= BIT4) : (mask_keyboard_mouse_flag &= ~BIT4);	// 屏蔽鼠标左键
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
 //屏蔽鼠标X轴坐标
 int kmNet_mask_mouse_x(int enable)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;					//指令统计值
 	tx.head.cmd = cmd_mask_mouse;		//指令
 	tx.head.rand = enable ? (mask_keyboard_mouse_flag |= BIT5) : (mask_keyboard_mouse_flag &= ~BIT5);	// 屏蔽鼠标左键
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
 //屏蔽鼠标y轴坐标
 int kmNet_mask_mouse_y(int enable)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;					//指令统计值
 	tx.head.cmd = cmd_mask_mouse;		//指令
 	tx.head.rand = enable ? (mask_keyboard_mouse_flag |= BIT6) : (mask_keyboard_mouse_flag &= ~BIT6);	// 屏蔽鼠标左键
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 //屏蔽鼠标滚轮
 int kmNet_mask_mouse_wheel(int enable)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;					//指令统计值
 	tx.head.cmd = cmd_mask_mouse;		//指令
 	tx.head.rand = enable ? (mask_keyboard_mouse_flag |= BIT7) : (mask_keyboard_mouse_flag &= ~BIT7);	// 屏蔽鼠标左键
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
 //屏蔽键盘指定按键
 int kmNet_mask_keyboard(short vkey)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	BYTE v_key = vkey & 0xff;
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;					//指令统计值
 	tx.head.cmd = cmd_mask_mouse;		//指令
 	tx.head.rand = (mask_keyboard_mouse_flag & 0xff) | (v_key << 8);	// 屏蔽键盘vkey
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
 //解除屏蔽键盘指定按键
 int kmNet_unmask_keyboard(short vkey)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	BYTE v_key = vkey & 0xff;
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;					//指令统计值
 	tx.head.cmd = cmd_unmask_all;		//指令
 	tx.head.rand = (mask_keyboard_mouse_flag & 0xff) | (v_key << 8);	// 屏蔽键盘vkey
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
 
 //解除屏蔽所有已经设置的物理屏蔽
 int kmNet_unmask_all()
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
 	if (sockClientfd <= 0)		return err_creat_socket;
 	tx.head.indexpts++;					//指令统计值
 	tx.head.cmd = cmd_unmask_all;		//指令
 	mask_keyboard_mouse_flag = 0;
 	tx.head.rand = mask_keyboard_mouse_flag;
 	int length = sizeof(cmd_head_t);
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
+	return NetTransact(length);
 }
 
-
-
-//设置配置信息  改IP与端口号
-int kmNet_setconfig(char* ip, unsigned short port)
-{
-	int err;
-	if (sockClientfd <= 0)		return err_creat_socket;
-	tx.head.indexpts++;					//指令统计值
-	tx.head.cmd = cmd_setconfig;		//指令
-	tx.head.rand = inet_addr(ip); ;
-	tx.u8buff.buff[0] = port >> 8;
-	tx.u8buff.buff[1] = port >> 0;
-	int length = sizeof(cmd_head_t) + 2;
-	sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-	SOCKADDR_IN sclient;
-	int clen = sizeof(sclient);
-	err = recvfrom(sockClientfd, (char*)&rx, 1024, 0, (struct sockaddr*)&sclient, &clen);
-	if (err < 0)
-		return err_net_rx_timeout;
-	return NetRxReturnHandle(&rx, &tx);
-}
 
 
 //将整个LCD屏幕用指定颜色填充。 清屏可以用黑色
 int kmNet_lcd_color(unsigned short rgb565)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
+	int err = 0;
 	if (sockClientfd <= 0)		return err_creat_socket;
 	for (int y = 0; y < 40; y++)
 	{
@@ -889,21 +832,19 @@ int kmNet_lcd_color(unsigned short rgb565)
 		for (int c = 0;c < 512;c++)
 			tx.u16buff.buff[c] = rgb565;
 		int length = sizeof(cmd_head_t) + 1024;
-		sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-		SOCKADDR_IN sclient;
-		int clen = sizeof(sclient);
-		err = recvfrom(sockClientfd, (char*)&rx, length, 0, (struct sockaddr*)&sclient, &clen);
-		if (err < 0)
-			return err_net_rx_timeout;
+		err = NetTransact(length, net_slow_timeout_ms);
+		if (err != 0)
+			return err;
 	}
-	return NetRxReturnHandle(&rx, &tx);
+	return err;
 
 }
 
 //在底部显示一张128x80的图片
 int kmNet_lcd_picture_bottom(unsigned char* buff_128_80)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
+	int err = 0;
 	if (sockClientfd <= 0)		return err_creat_socket;
 	for (int y = 0; y < 20; y++)
 	{
@@ -912,20 +853,18 @@ int kmNet_lcd_picture_bottom(unsigned char* buff_128_80)
 		tx.head.rand = 80 + y * 4;
 		memcpy(tx.u8buff.buff, &buff_128_80[y * 1024], 1024);
 		int length = sizeof(cmd_head_t) + 1024;
-		sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-		SOCKADDR_IN sclient;
-		int clen = sizeof(sclient);
-		err = recvfrom(sockClientfd, (char*)&rx, length, 0, (struct sockaddr*)&sclient, &clen);
-		if (err < 0)
-			return err_net_rx_timeout;
+		err = NetTransact(length, net_slow_timeout_ms);
+		if (err != 0)
+			return err;
 	}
-	return NetRxReturnHandle(&rx, &tx);
+	return err;
 }
 
 //在底部显示一张128x160的图片
 int kmNet_lcd_picture(unsigned char* buff_128_160)
 {
-	int err;
+	std::lock_guard<std::mutex> lock(g_io);
+	int err = 0;
 	if (sockClientfd <= 0)		return err_creat_socket;
 	for (int y = 0; y < 40; y++)
 	{
@@ -934,12 +873,9 @@ int kmNet_lcd_picture(unsigned char* buff_128_160)
 		tx.head.rand = y * 4;
 		memcpy(tx.u8buff.buff, &buff_128_160[y * 1024], 1024);
 		int length = sizeof(cmd_head_t) + 1024;
-		sendto(sockClientfd, (const char*)&tx, length, 0, (struct sockaddr*)&addrSrv, sizeof(addrSrv));
-		SOCKADDR_IN sclient;
-		int clen = sizeof(sclient);
-		err = recvfrom(sockClientfd, (char*)&rx, length, 0, (struct sockaddr*)&sclient, &clen);
-		if (err < 0)
-			return err_net_rx_timeout;
+		err = NetTransact(length, net_slow_timeout_ms);
+		if (err != 0)
+			return err;
 	}
-	return NetRxReturnHandle(&rx, &tx);
+	return err;
 }

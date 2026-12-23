@@ -2,6 +2,7 @@
 #include "LogicManager.h"
 
 // ========== Standard Library Includes ==========
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -466,7 +467,8 @@ std::optional<cv::Point2f> LogicManager::GetHighestMaskPoint(const cv::Mat& mask
         // Main vectorizable loop - process 4 pixels at once
         for (; x < xMaxAligned; x += 4) {
             // Load 4 pixels at once
-            uint32_t pixels = *reinterpret_cast<const uint32_t*>(&row[x]);
+            uint32_t pixels;
+            std::memcpy(&pixels, &row[x], sizeof(pixels));
 
             if (pixels) {  // At least one non-zero pixel
                 // Check each of the 4 pixels individually
