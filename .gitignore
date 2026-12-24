@@ -22,3 +22,16 @@ deps/medius/medius-capi.tar.gz
 
 # User settings (device id, stream address), written by the app
 config.json
+
+# IDE and tool settings (contain local paths)
+.idea/
+.claude/
+
+# Local binaries, runtime folders and models
+*.zip
+*.dll
+!deps/medius/lib/medius_capi.dll
+*.exe
+/library/
+/run/
+/models/
