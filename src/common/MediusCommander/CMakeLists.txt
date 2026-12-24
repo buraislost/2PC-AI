@@ -27,32 +27,6 @@ if(MEDIUS_LIB AND MEDIUS_INCLUDE)
     target_link_libraries(MediusCommander PUBLIC ${MEDIUS_LIB})
     target_include_directories(MediusCommander PUBLIC ${MEDIUS_INCLUDE})
     message(STATUS "Medius C API found: ${MEDIUS_LIB}")
-
-    # Copy the runtime DLL next to the executable
-    set(MEDIUS_DLL "${MEDIUS_SDK_DIR}/lib/medius_capi.dll")
-    if(EXISTS "${MEDIUS_DLL}")
-        # Copy to CMAKE_RUNTIME_OUTPUT_DIRECTORY if set, otherwise next to .lib
-        add_custom_command(TARGET MediusCommander POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${MEDIUS_DLL}"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/medius_capi.dll"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${MEDIUS_DLL}"
-                "${CMAKE_BINARY_DIR}/medius_capi.dll"
-            COMMENT "Copying medius_capi.dll to build output directories"
-        )
-        # Also copy next to the main executable (if Bura target exists)
-        if(TARGET Bura)
-            add_custom_command(TARGET Bura POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${MEDIUS_DLL}"
-                    "$<TARGET_FILE_DIR:Bura>/medius_capi.dll"
-                COMMENT "Copying medius_capi.dll next to executable"
-            )
-        endif()
-    else()
-        message(WARNING "medius_capi.dll not found at ${MEDIUS_DLL} — runtime will fail to load")
-    endif()
 else()
     message(STATUS "Medius C API not found — MediusDevice will compile as stub")
 endif()

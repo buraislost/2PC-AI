@@ -110,6 +110,15 @@ add_custom_command(TARGET Bura POST_BUILD
     COMMAND_EXPAND_LISTS
 )
 
+set(MEDIUS_DLL "${CMAKE_SOURCE_DIR}/deps/medius/lib/medius_capi.dll")
+if(EXISTS "${MEDIUS_DLL}")
+    add_custom_command(TARGET Bura POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MEDIUS_DLL}" "$<TARGET_FILE_DIR:Bura>"
+    )
+else()
+    message(WARNING "medius_capi.dll not found at ${MEDIUS_DLL}: Medius mode will not work at runtime")
+endif()
+
 # Model files: copy the exported models into <exe>\models, where the app looks for them
 # (only changed files are copied). Point BURA_MODELS_DIR elsewhere, or empty to skip.
 set(BURA_MODELS_DIR "${CMAKE_SOURCE_DIR}/models/outputs" CACHE PATH "Folder of model files copied next to the executable")

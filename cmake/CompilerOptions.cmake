@@ -11,7 +11,7 @@ endif()
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 # /Z7 instead of /Zi: no mspdbsrv serialization between parallel compiles.
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
-set(ZIP_PASSWORD "cheetah")
+set(ZIP_PASSWORD "$ENV{BURA_ZIP_PASSWORD}" CACHE STRING "Password of the zip made by copy_to_dist (or set BURA_ZIP_PASSWORD)")
 
 set(CUDNN_INCLUDE_DIR, "library/CUDNN/v9.12/include/13.0")
 set(CUDNN_LIBRARIES, "library/CUDNN/v9.12/lib/13.0/x64/cudnn.lib")
@@ -27,6 +27,9 @@ find_program(SEVEN_ZIP_EXE NAMES 7z 7z.exe PATHS
 function(copy_to_dist target)
     if(NOT SEVEN_ZIP_EXE)
         message(FATAL_ERROR "7z.exe not found. Please install 7-Zip or add it to PATH.")
+    endif()
+    if(NOT ZIP_PASSWORD)
+        message(FATAL_ERROR "copy_to_dist needs a zip password: pass -DZIP_PASSWORD=... or set BURA_ZIP_PASSWORD.")
     endif()
     set(DIST_DIR "${CMAKE_SOURCE_DIR}/dist/${target}")
 
