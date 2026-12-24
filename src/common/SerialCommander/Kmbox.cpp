@@ -645,8 +645,13 @@ std::future<void> Kmbox::RightAsync(bool state) {
     return promise->get_future();
 }
 
-void Kmbox::ProcessCommandQueue() {
+void Kmbox::ProcessCommandQueue(bool fromCompletion) {
     std::lock_guard<std::mutex> lock(queue_mutex_);
+    if (fromCompletion) {
+        queue_busy_ = false;  // the operation in flight has finished
+    } else if (queue_busy_) {
+        return;  // a write/sleep is still outstanding: its completion will pick up the next item
+    }
     if (command_queue_.empty()) return;
 
     auto& group = command_queue_.front();
@@ -657,6 +662,7 @@ void Kmbox::ProcessCommandQueue() {
         return;
     }
 
+    queue_busy_ = true;  // set before starting the async operation below
     CommandItem item = std::move(group.items.front());
     group.items.erase(group.items.begin());
 
@@ -669,14 +675,14 @@ void Kmbox::ProcessCommandQueue() {
         }
         timer->async_wait([this, timer](const boost::system::error_code& ec) {
             if (ec) logger_.error("Timer error: {}", ec.message());
-            ProcessCommandQueue();
+            ProcessCommandQueue(true);
         });
     } else if (item.type == CommandItem::Type::Write) {
         auto data = std::make_shared<std::string>(std::move(item.data));
         boost::asio::async_write(*serial_, boost::asio::buffer(*data),
             [this, data](const boost::system::error_code& ec, std::size_t) {
                 if (ec) logger_.error("Write error: {}", ec.message());
-                ProcessCommandQueue();
+                ProcessCommandQueue(true);
             });
     }
 }

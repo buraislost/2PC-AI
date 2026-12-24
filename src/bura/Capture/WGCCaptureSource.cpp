@@ -94,12 +94,10 @@ bool WGCCaptureSource::IsWGCSupported() {
 }
 
 bool WGCCaptureSource::IsWin11Build22000OrLater() {
-    OSVERSIONINFOEXW osvi{};
-    osvi.dwOSVersionInfoSize = sizeof(osvi);
-    DWORDLONG condMask = 0;
-    VER_SET_CONDITION(condMask, VER_BUILDNUMBER, VER_GREATER_EQUAL);
-    osvi.dwBuildNumber = 22000;
-    return VerifyVersionInfoW(&osvi, VER_BUILDNUMBER, condMask) != 0;
+    // Probe for the property itself: VerifyVersionInfoW reports build 9200 to executables without a
+    // supportedOS manifest entry, which made this always false and left the border visible.
+    return winrt::Windows::Foundation::Metadata::ApiInformation::IsPropertyPresent(
+        L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IsBorderRequired");
 }
 
 bool WGCCaptureSource::InitializeD3D11Device() {
@@ -226,6 +224,8 @@ bool WGCCaptureSource::Connect() {
             DirectXPixelFormat::B8G8R8A8UIntNormalized,
             2,  // double buffer for high refresh rate monitors
             item.Size());
+        poolWidth_ = item.Size().Width;
+        poolHeight_ = item.Size().Height;
 
         // Set up frame arrival callback
         winrt_->frameArrivedToken = winrt_->framePool.FrameArrived(
@@ -247,7 +247,7 @@ bool WGCCaptureSource::Connect() {
             logger_.warn("WGC: MinUpdateInterval not supported on this OS version");
         }
 
-        TryDisableBorder();
+        if (config_.capture.wgc.disable_border) { TryDisableBorder(); }
         winrt_->session.StartCapture();
 
         isConnected_ = true;
@@ -295,6 +295,19 @@ bool WGCCaptureSource::ReceiveFrame() {
         auto frame = winrt_->framePool.TryGetNextFrame();
         if (!frame) return false;
 
+        // Resolution change: recreate the pool at the new content size, otherwise frames keep the old
+        // size and the crop box can fall outside the texture (copy skipped -> stale image).
+        {
+            const auto cs = frame.ContentSize();
+            if (cs.Width != poolWidth_ || cs.Height != poolHeight_) {
+                frame.Close();
+                winrt_->framePool.Recreate(winrt_->winrtDevice, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, cs);
+                poolWidth_ = cs.Width;
+                poolHeight_ = cs.Height;
+                return false;
+            }
+        }
+
         auto surface = frame.Surface();
         auto srcTexture = GetDXGIInterfaceFromObject(surface);
 
@@ -310,6 +323,19 @@ bool WGCCaptureSource::ReceiveFrame() {
             lastCapturedTexture_ = srcTexture;
         } else {
             // CPU path: copy center crop region from captured texture to staging
+            // Center the crop on the ACTUAL frame size (monitor size from GetMonitorInfo can be
+            // DPI-virtualized and differ from the real texture size, causing an off-center crop).
+            const auto contentSize = frame.ContentSize();
+            const int frameW = contentSize.Width;
+            const int frameH = contentSize.Height;
+            if (frameW < captureSize || frameH < captureSize) {
+                logger_.warn("WGC: frame {}x{} smaller than capture size {}", frameW, frameH, captureSize);
+                frame.Close();
+                return false;
+            }
+            offsetX_ = (frameW - captureSize) / 2;
+            offsetY_ = (frameH - captureSize) / 2;
+
             D3D11_BOX srcBox{};
             srcBox.left = offsetX_;
             srcBox.top = offsetY_;
@@ -336,7 +362,7 @@ bool WGCCaptureSource::ReceiveFrame() {
         }
 
         frame.Close();
-        metrics_.RecordFrame();
+        // metrics_.RecordFrame() is called by the capture loop (counting here would double the FPS)
         return true;
     } catch (const winrt::hresult_error& e) {
         logger_.warn("WGC: ReceiveFrame error: {}", winrt::to_string(e.message()));

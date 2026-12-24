@@ -34,6 +34,16 @@ namespace capture {
         int monitorWidth = outputDesc.DesktopCoordinates.right - outputDesc.DesktopCoordinates.left;
         int monitorHeight = outputDesc.DesktopCoordinates.bottom - outputDesc.DesktopCoordinates.top;
 
+        // The exe is not DPI aware, so DesktopCoordinates is virtualized at scale > 100%.
+        // Ask for the real pixel size of the display instead (ReceiveFrame re-centers from the texture size).
+        DEVMODEW devMode{};
+        devMode.dmSize = sizeof(devMode);
+        if (EnumDisplaySettingsW(outputDesc.DeviceName, ENUM_CURRENT_SETTINGS, &devMode) &&
+            devMode.dmPelsWidth > 0 && devMode.dmPelsHeight > 0) {
+            monitorWidth = static_cast<int>(devMode.dmPelsWidth);
+            monitorHeight = static_cast<int>(devMode.dmPelsHeight);
+        }
+
         int captureSize;
         {
             auto cfg = sharedConfig_.Access();
@@ -132,6 +142,15 @@ namespace capture {
             auto cfg = sharedConfig_.Access();
             captureSize = cfg->capture.size;
         }
+
+        // Center the crop on the real desktop texture size (not DesktopCoordinates, which DPI virtualization skews)
+        D3D11_TEXTURE2D_DESC desktopDesc{};
+        desktopTexture->GetDesc(&desktopDesc);
+        if (desktopDesc.Width < static_cast<UINT>(captureSize) || desktopDesc.Height < static_cast<UINT>(captureSize)) {
+            return false;
+        }
+        offsetX_ = (static_cast<int>(desktopDesc.Width) - captureSize) / 2;
+        offsetY_ = (static_cast<int>(desktopDesc.Height) - captureSize) / 2;
 
         // Copy region to staging texture
         D3D11_BOX srcBox = {

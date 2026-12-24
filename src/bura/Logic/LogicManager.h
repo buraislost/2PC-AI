@@ -427,7 +427,11 @@ private:
     // ========== ABCurves Humanization =========
     abcurves::ABCurvesRenderer dodgeRenderer_;
     abcurves::ABCurvesRenderer aimRenderer_;
+    bool abEventStarted_ = false;  // AB Curves event begun for current engagement
     bool aimEventActive_ = false;  // true while tracking a target with AB Curves
+    std::chrono::steady_clock::time_point lastTargetSeenTime_{};
+    static constexpr std::chrono::milliseconds kTargetLostGrace{150};
+    std::string loadedBlobPath_;
 
     // ========== Sticky Aim & Anti-ban State =========
     std::optional<std::chrono::steady_clock::time_point> reactionDelayUntil_;  // reaction delay timestamp

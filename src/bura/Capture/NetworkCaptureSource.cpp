@@ -161,6 +161,10 @@ namespace capture {
         fmtCtx_->flags |= AVFMT_FLAG_NOBUFFER | AVFMT_FLAG_FLUSH_PACKETS;
         fmtCtx_->max_delay = 0;
 
+        // Abort blocking open/read calls once Stop() has been requested, so shutdown cannot hang
+        fmtCtx_->interrupt_callback.callback = &NetworkCaptureSource::InterruptCallback;
+        fmtCtx_->interrupt_callback.opaque = this;
+
         packet_ = av_packet_alloc();
         if (!packet_) {
             avformat_free_context(fmtCtx_);
@@ -169,6 +173,11 @@ namespace capture {
         }
 
         return true;
+    }
+
+    int NetworkCaptureSource::InterruptCallback(void* opaque) {
+        const auto* self = static_cast<const NetworkCaptureSource*>(opaque);
+        return self->running_.load() ? 0 : 1;
     }
 
     void NetworkCaptureSource::CleanupFFmpeg() {

@@ -12,6 +12,7 @@
 #include <chrono>
 #include <iomanip>
 #include <sstream>
+#include <thread>
 
 // SIMD intrinsics
 #include <immintrin.h>  // AVX2 (includes SSE as well)
@@ -267,6 +268,8 @@ void DetectionEngine::Start()
             return;
         }
 
+        // A crashed loop clears isRunning_ but leaves the thread joinable: join before reassigning
+        if (detectionThread_.joinable()) { detectionThread_.join(); }
         isRunning_ = true;
         detectionThread_ = std::thread(&DetectionEngine::DetectionLoop, this);
         logger_.info("DetectionEngine: Started");
@@ -275,11 +278,13 @@ void DetectionEngine::Start()
 
 void DetectionEngine::Stop()
 {
-    if (isRunning_) {
-        isRunning_ = false;
-        if (detectionThread_.joinable()) {
-            detectionThread_.join();
-        }
+    // Join even when the loop already exited on its own (crash): the thread stays joinable
+    const bool wasRunning = isRunning_;
+    isRunning_ = false;
+    if (detectionThread_.joinable()) {
+        detectionThread_.join();
+    }
+    if (wasRunning) {
 
         // Clean up resources
         hsvFrame_.release();
@@ -302,6 +307,8 @@ void DetectionEngine::DetectionLoop()
             // Block until new frame is available
             auto [frame, newVersion] = frameSlot_->GetFrame(lastFrameVersion_);
             if (!frame) {
+                // GetFrame does not block: back off briefly instead of spinning a core
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
                 continue;
             }
 

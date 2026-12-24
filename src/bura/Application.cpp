@@ -242,9 +242,11 @@ std::map<int, bool> Application::GetKeyStates() const {
 void Application::SetupKmboxCallbacks() {
     auto km = backgroundManager_ ? backgroundManager_->GetKm() : nullptr;
     if (!km) return;
-    km->AddButtonStateChangeCallback([this](const std::map<int, bool>& states) {
+    km->AddButtonStateChangeCallback([this, middleWasDown = false](const std::map<int, bool>& states) mutable {
         const auto it = states.find(2);
-        if (it != states.end() && it->second) NextProfile();  // middle mouse
+        const bool middleDown = it != states.end() && it->second;
+        if (middleDown && !middleWasDown) NextProfile();  // middle mouse: act on the press edge only
+        middleWasDown = middleDown;
         UpdateButtonStates(states);
     });
     km->AddKeyStateChangeCallback([this](const std::map<int, bool>& states) { UpdateKeyStates(states); });

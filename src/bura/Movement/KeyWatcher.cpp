@@ -5,7 +5,14 @@
 KeyWatcher::KeyWatcher(std::shared_ptr<Km> km): km_(km) {
     // Toggle callback for aim
     km_->AddButtonStateChangeCallback([this](const std::map<int, bool>& states){
-        auto key = GetKey(profile_.aim.base.key);
+        std::string keyName;
+        bool toggleMode;
+        {
+            std::lock_guard<std::mutex> lock(profileMutex_);
+            keyName = profile_.aim.base.key;
+            toggleMode = profile_.aim.toggle_mode;
+        }
+        auto key = GetKey(keyName);
 
         if (!key.has_value()) {
             return;
@@ -17,14 +24,21 @@ KeyWatcher::KeyWatcher(std::shared_ptr<Km> km): km_(km) {
         auto it = states.find(static_cast<int>(keyValue));
         bool state = (it != states.end()) ? it->second : false;
 
-        if (state && profile_.aim.toggle_mode) {
+        if (state && toggleMode) {
             toggleAim_ = !toggleAim_;
         }
     });
 
     // Toggle callback for flick
     km_->AddButtonStateChangeCallback([this](const std::map<int, bool>& states){
-        auto key = GetKey(profile_.flick.base.key);
+        std::string keyName;
+        bool toggleMode;
+        {
+            std::lock_guard<std::mutex> lock(profileMutex_);
+            keyName = profile_.flick.base.key;
+            toggleMode = profile_.flick.toggle_mode;
+        }
+        auto key = GetKey(keyName);
 
         if (!key.has_value()) {
             return;
@@ -36,7 +50,7 @@ KeyWatcher::KeyWatcher(std::shared_ptr<Km> km): km_(km) {
         auto it = states.find(static_cast<int>(keyValue));
         bool state = (it != states.end()) ? it->second : false;
 
-        if (state && profile_.flick.toggle_mode) {
+        if (state && toggleMode) {
             toggleFlick_ = !toggleFlick_;
         }
     });
@@ -45,7 +59,10 @@ KeyWatcher::KeyWatcher(std::shared_ptr<Km> km): km_(km) {
 KeyWatcher::~KeyWatcher() {}
 
 void KeyWatcher::SetConfigProfile(const config::Profile& profile) {
-    profile_ = profile;
+    {
+        std::lock_guard<std::mutex> lock(profileMutex_);
+        profile_ = profile;
+    }
     toggleAim_ = false;
     toggleFlick_ = false;
 }
@@ -85,31 +102,47 @@ std::optional<uint8_t> KeyWatcher::GetKey(const std::string& key) {
 }
 
 bool KeyWatcher::IsAimKeyDown() {
-    bool isEnabled = profile_.aim.base.enabled;
+    bool isEnabled, toggleMode, alwaysMode;
+    std::string keyName;
+    {
+        std::lock_guard<std::mutex> lock(profileMutex_);
+        isEnabled = profile_.aim.base.enabled;
+        toggleMode = profile_.aim.toggle_mode;
+        alwaysMode = profile_.aim.always_mode;
+        keyName = profile_.aim.base.key;
+    }
     if (!isEnabled) return false;
 
-    if (profile_.aim.toggle_mode) return toggleAim_;
+    if (toggleMode) return toggleAim_;
 
-    auto key = GetKey(profile_.aim.base.key);
+    auto key = GetKey(keyName);
     if (!key.has_value()) return false;  // Fix: Check for nullopt
 
     bool key_pressed = IsKeyDown(*key);
 
-    return profile_.aim.always_mode ? !key_pressed : key_pressed;
+    return alwaysMode ? !key_pressed : key_pressed;
 }
 
 bool KeyWatcher::IsFlickKeyDown() {
-    bool isEnabled = profile_.flick.base.enabled;
+    bool isEnabled, toggleMode, alwaysMode;
+    std::string keyName;
+    {
+        std::lock_guard<std::mutex> lock(profileMutex_);
+        isEnabled = profile_.flick.base.enabled;
+        toggleMode = profile_.flick.toggle_mode;
+        alwaysMode = profile_.flick.always_mode;
+        keyName = profile_.flick.base.key;
+    }
     if (!isEnabled) return false;
 
-    if (profile_.flick.toggle_mode) return toggleFlick_;
+    if (toggleMode) return toggleFlick_;
 
-    auto key = GetKey(profile_.flick.base.key);
+    auto key = GetKey(keyName);
     if (!key.has_value()) return false;  // Fix: Check for nullopt
 
     bool key_pressed = IsKeyDown(*key);
 
-    return profile_.flick.always_mode ? !key_pressed : key_pressed;
+    return alwaysMode ? !key_pressed : key_pressed;
 }
 
 bool KeyWatcher::IsDynamicFovKeyDown(config::Base baseConfig) {

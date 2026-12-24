@@ -78,6 +78,8 @@ void LogicManager::Start() {
 
 void LogicManager::StartInternal() {
     if (!isRunning_) {
+        // A crashed loop clears isRunning_ but leaves the thread joinable: join before reassigning
+        if (handlerThread_.joinable()) { handlerThread_.join(); }
         isRunning_ = true;
         handlerThread_ = std::thread(&LogicManager::ProcessLoop, this);
     }
@@ -89,16 +91,12 @@ void LogicManager::Stop() {
 }
 
 void LogicManager::StopInternal() {
-    if (isRunning_) {
-        isRunning_ = false;
-        // Properly wait for thread to complete
-        if (handlerThread_.joinable()) {
-            handlerThread_.join();  // Wait for thread to finish properly
-        }
-
-        // Quick cleanup of resources
-        recoil_active_ = false;
+    isRunning_ = false;
+    // Always join if joinable (the loop may have exited on its own after a crash)
+    if (handlerThread_.joinable()) {
+        handlerThread_.join();
     }
+    recoil_active_ = false;
 }
 
 // ========== Configuration & Initialization ==========
@@ -123,6 +121,13 @@ void LogicManager::SetConfig(const config::RemoteConfig& config) {
         sharedConfig_.Store(config);
 
         logger_.info("SetConfig called with mode type: {}", static_cast<int>(config.mode.type));
+
+        // Reload renderers when the blob path changed
+        if (loadedBlobPath_ != config.abcurves.blob_path) {
+            aimRenderer_.Unload();
+            dodgeRenderer_.Unload();
+            loadedBlobPath_ = config.abcurves.blob_path;
+        }
 
         if (config.abcurves.enabled && config.abcurves.dodge_humanize && !dodgeRenderer_.IsReady()) {
             if (dodgeRenderer_.Init(config.abcurves.blob_path)) {
@@ -220,24 +225,30 @@ void LogicManager::ProcessLoop() {
 
             // Detect target using the cloned frame
             auto [targetPoint, skip] = DetectTarget();
+            if (targetPoint.has_value()) { lastTargetSeenTime_ = now; }
+            // Only a fresh detection result with no target counts as "lost", and only after
+            // kTargetLostGrace of continuous misses (a single missed frame must not re-roll the reaction delay)
+            const bool targetLost = !targetPoint.has_value() && !skip &&
+                                    (now - lastTargetSeenTime_) > kTargetLostGrace;
             if (!targetPoint.has_value() && !skip) {
                 ResetRecoil();
                 HandleTrigger();
 
                 UnlockPhysicalMovement();
-                aimEventActive_ = false;
+                if (targetLost) { aimEventActive_ = false; }
             }
 
             // Check if handler key is down
             if (!keyWatcher_->IsHandlerKeyDown()) {
                 aimEventActive_ = false;
-                std::this_thread::sleep_for(std::chrono::microseconds(10));  // 0.01ms - prevents CPU spinning
+                std::this_thread::sleep_for(std::chrono::microseconds(500));  // prevents CPU spinning
                 continue;
             }
 
             if (!targetPoint.has_value()) {
-                aimEventActive_ = false;
-                std::this_thread::sleep_for(std::chrono::microseconds(10));  // 0.01ms - prevents CPU spinning
+                if (targetLost) { aimEventActive_ = false; }
+                // Short wait so the loop does not spin a full core between detection frames
+                std::this_thread::sleep_for(std::chrono::microseconds(skip ? 500 : 100));
                 continue;
             }
 
@@ -319,6 +330,8 @@ void LogicManager::ProcessTarget(const cv::Point& targetPoint) {
         std::uniform_real_distribution<float> biasDist(-3.0f, 3.0f);
         curveBias_ = biasDist(aimRng_);
         engagementTicks_ = 0;
+        abEventStarted_ = false;
+        aimEventActive_ = true;  // target engaged: don't re-roll reaction delay every frame
     }
 
     // Skip aim this frame if still within reaction delay
@@ -353,9 +366,9 @@ void LogicManager::ProcessTarget(const cv::Point& targetPoint) {
                                   aimRenderer_.ObservationCount() >= frameConfig_.abcurves.observe_ticks;
 
         if (useAimCurves) {
-            if (!aimEventActive_) {
+            if (!abEventStarted_) {
                 aimRenderer_.BeginEvent();
-                aimEventActive_ = true;
+                abEventStarted_ = true;
             }
 
             const int32_t dxQ16 = abcurves::ABCurvesRenderer::ToQ16(static_cast<float>(aimPointValue.x));
@@ -1215,6 +1228,10 @@ std::optional<MovePoint> LogicManager::CalculateCoordinates(cv::Point2f target, 
         smoothY *= proximityFactor;
     }
 
+    // Smooth below 1 (0 is selectable for flick) means no smoothing; also guards the divisions below
+    smoothX = std::max(smoothX, 1.0f);
+    smoothY = std::max(smoothY, 1.0f);
+
     /* ---------- AB Curves Trajectory Shaping ---------- */
     // Apply perpendicular curve bias for more natural approach paths
     float shapedDx = dx;
@@ -1546,7 +1563,7 @@ int LogicManager::CalculateRecoilOffset() {
     const std::vector<int32_t>& recoilPattern = recoilConfig.pattern;
 
     if (keyWatcher_->IsHandlerKeyDown() && GetSelectedProfile().recoil.enabled && IsLeftDown() && !recoilPattern.empty()) {
-        const int duration = recoilConfig.duration;  // ms
+        const int duration = std::max(1, recoilConfig.duration);  // ms (guard: 0 from a hand-edited config would divide by zero)
         const int factor = recoilConfig.factor;      // %
         const int delay = recoilConfig.delay;        // ms
 

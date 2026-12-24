@@ -34,7 +34,13 @@ namespace capture {
         spdlog::logger& logger_;
         std::shared_ptr<FrameSlot> frameSlot_;
         config::SharedConfig sharedConfig_;
-        std::unique_ptr<ICaptureSource> activeSource_;
+        std::shared_ptr<ICaptureSource> GetSource() const;
+        // activeSource_ is swapped by SetConfig while the UI / metrics thread read it: guard with sourceMutex_.
+        // The previously active source is parked in retiredSource_ for one generation so a metrics pointer
+        // handed out by GetMetrics() stays valid for the frame that is using it.
+        mutable std::mutex sourceMutex_;
+        std::shared_ptr<ICaptureSource> activeSource_;
+        std::shared_ptr<ICaptureSource> retiredSource_;
 
         // Track running state independently
         std::atomic<bool> isRunning_{false};

@@ -278,13 +278,35 @@ void Km::NetRecoveryLoop() {
 }
 
 void Km::Move(cv::Point point) {
-    std::shared_lock<std::shared_mutex> lock(deviceMutex_);
-    if (activeMode_ == config::CommanderMode::COM && serial_) {
-        serial_->MoveAsync(point.x, point.y);
-    } else if (activeMode_ == config::CommanderMode::NET && net_) {
-        RunNet("move", nullptr, [&](KmBoxDevice& net) { net.moveMouseRelative(point.x, point.y); });
-    } else if (activeMode_ == config::CommanderMode::Medius && medius_) {
-        medius_->MoveRelative(point.x, point.y);
+    bool feedAxisObservation = false;
+    {
+        std::shared_lock<std::shared_mutex> lock(deviceMutex_);
+        if (activeMode_ == config::CommanderMode::COM && serial_) {
+            serial_->MoveAsync(point.x, point.y);
+        } else if (activeMode_ == config::CommanderMode::NET && net_) {
+            RunNet("move", nullptr, [&](KmBoxDevice& net) { net.moveMouseRelative(point.x, point.y); });
+            feedAxisObservation = true;
+        } else if (activeMode_ == config::CommanderMode::Medius && medius_) {
+            medius_->MoveRelative(point.x, point.y);
+            feedAxisObservation = true;
+        }
+    }
+
+    // NET and Medius have no axis stream from the device, so AB Curves would never see any
+    // observation. Feed the issued movement instead so its warm-up can complete.
+    if (feedAxisObservation && (point.x != 0 || point.y != 0)) {
+        std::vector<AxisStateChangeCallback> callbacks;
+        {
+            std::lock_guard<std::mutex> lock(callbackMutex_);
+            callbacks = axisCallbacks_;
+        }
+        Kmbox::AxisState state;
+        state.time = std::chrono::steady_clock::now();
+        state.x = point.x;
+        state.y = point.y;
+        for (const auto& cb : callbacks) {
+            if (cb) cb(state);
+        }
     }
 }
 

@@ -2,6 +2,8 @@
 #define KEYWATCHER_H
 
 #include <memory>
+#include <mutex>
+#include <atomic>
 
 #include "ConfigTypes.h"
 #include "Km.h"
@@ -23,8 +25,9 @@ private:
     bool IsKeyDown(uint8_t key);
     std::optional<uint8_t> GetKey(const std::string& key);
 
-    bool toggleAim_{false};
-    bool toggleFlick_{false};
+    std::atomic<bool> toggleAim_{false};
+    std::atomic<bool> toggleFlick_{false};
+    mutable std::mutex profileMutex_;  // guards profile_ (written by SetConfigProfile, read from several threads)
     config::Profile profile_;
     std::shared_ptr<Km> km_;
 

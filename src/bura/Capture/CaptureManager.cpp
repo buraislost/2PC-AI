@@ -55,13 +55,18 @@ CaptureManager::~CaptureManager() {
     }
 
     // Create new source
-    activeSource_ = CaptureSourceFactory::Create(captureMode, logger_, frameSlot_);
-    if (!activeSource_) {
+    std::shared_ptr<ICaptureSource> newSource = CaptureSourceFactory::Create(captureMode, logger_, frameSlot_);
+    if (!newSource) {
         throw std::runtime_error("Failed to create capture source for specified mode");
+    }
+    {
+        std::lock_guard<std::mutex> srcLock(sourceMutex_);
+        retiredSource_ = std::move(activeSource_);
+        activeSource_ = newSource;
     }
 
     // Add timeout for initialization (pass full config)
-    if (!activeSource_->Initialize(config)) {
+    if (!newSource->Initialize(config)) {
         throw std::runtime_error("Failed to initialize capture source");
     }
 
@@ -70,10 +75,11 @@ CaptureManager::~CaptureManager() {
 }
 
     void CaptureManager::StartWithTimeout() {
-    if (!activeSource_ || isRunning_) return;
+    auto source = GetSource();
+    if (!source || isRunning_) return;
 
     // Start the capture thread
-    activeSource_->Start();
+    source->Start();
     isRunning_ = true;
 
     // Wait for initial connection with timeout
@@ -81,13 +87,13 @@ CaptureManager::~CaptureManager() {
     const auto timeout = std::chrono::seconds(10);
 
     while (std::chrono::steady_clock::now() - start < timeout) {
-        if (activeSource_->GetMetrics().isConnected) {
+        if (source->GetMetrics().isConnected) {
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
-    if (!activeSource_->GetMetrics().isConnected) {
+    if (!source->GetMetrics().isConnected) {
         logger_.warn("Connection not established within timeout, continuing in background");
     }
 
@@ -99,8 +105,8 @@ CaptureManager::~CaptureManager() {
 }
 
 void CaptureManager::Start() {
-    if (activeSource_ && !isRunning_) {
-        activeSource_->Start();
+    if (auto source = GetSource(); source && !isRunning_) {
+        source->Start();
         isRunning_ = true;
 
         // Start metrics logging
@@ -120,8 +126,8 @@ void CaptureManager::StopInternal() {
     if (isRunning_) {
         isRunning_ = false;
 
-        if (activeSource_) {
-            activeSource_->Stop();
+        if (auto source = GetSource()) {
+            source->Stop();
         }
 
         stopMetrics_ = true;
@@ -141,26 +147,30 @@ std::shared_ptr<FrameSlot> CaptureManager::GetFrameSlot() const {
 }
 
 const CaptureMetrics* CaptureManager::GetMetrics() const {
-    if (activeSource_) {
-        return &activeSource_->GetMetrics();
+    if (auto source = GetSource()) {
+        return &source->GetMetrics();
     }
     return nullptr;
+}
+
+std::shared_ptr<ICaptureSource> CaptureManager::GetSource() const {
+    std::lock_guard<std::mutex> lock(sourceMutex_);
+    return activeSource_;
 }
 
 void CaptureManager::MetricsLoop() {
     while (!stopMetrics_) {
         std::this_thread::sleep_for(std::chrono::seconds(2));
 
-        if (activeSource_) {
-            LogMetrics();
-        }
+        LogMetrics();
     }
 }
 
 void CaptureManager::LogMetrics() {
-    if (!activeSource_) return;
+    auto source = GetSource();
+    if (!source) return;
 
-    const auto& metrics = activeSource_->GetMetrics();
+    const auto& metrics = source->GetMetrics();
 
     // Get current metrics
     double currentFPS = metrics.GetCurrentFPS();
@@ -173,7 +183,7 @@ void CaptureManager::LogMetrics() {
 
     // Simplified logging - FPS and connection status only
     logger_.trace("CAPTURE [{}] | FPS: {:.0f} [{}] | Loss: {:.1f}% [{}] | Status: {}",
-                activeSource_->GetSourceName(),
+                source->GetSourceName(),
                 currentFPS, fpsStatus,
                 frameLoss, lossStatus,
                 connStatus);

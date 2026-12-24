@@ -119,6 +119,25 @@ else()
     message(WARNING "medius_capi.dll not found at ${MEDIUS_DLL}: Medius mode will not work at runtime")
 endif()
 
+set(NDI_DLL "${CMAKE_SOURCE_DIR}/library/NDI/Bin/x64/Processing.NDI.Lib.x64.dll")
+if(EXISTS "${NDI_DLL}")
+    add_custom_command(TARGET Bura POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NDI_DLL}" "$<TARGET_FILE_DIR:Bura>"
+    )
+else()
+    message(WARNING "Processing.NDI.Lib.x64.dll not found at ${NDI_DLL}: NDI capture will not work at runtime")
+endif()
+
+# AB Curves renderer blob: the app resolves it relative to the executable directory.
+set(ABC_BLOB "${CMAKE_SOURCE_DIR}/renderer_global_h80.bin")
+if(EXISTS "${ABC_BLOB}")
+    add_custom_command(TARGET Bura POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ABC_BLOB}" "$<TARGET_FILE_DIR:Bura>"
+    )
+else()
+    message(WARNING "renderer_global_h80.bin not found at ${ABC_BLOB}: AB Curves will not work at runtime")
+endif()
+
 # Model files: copy the exported models into <exe>\models, where the app looks for them
 # (only changed files are copied). Point BURA_MODELS_DIR elsewhere, or empty to skip.
 set(BURA_MODELS_DIR "${CMAKE_SOURCE_DIR}/models/outputs" CACHE PATH "Folder of model files copied next to the executable")

@@ -1,8 +1,17 @@
 #include "ABCurvesRenderer.h"
 
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <random>
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 // ---- ABCurves C99 runtime header ----
 // These are from the ABCurves repository: runtime/c/include/
@@ -33,8 +42,18 @@ ABCurvesRenderer::~ABCurvesRenderer() = default;
 bool ABCurvesRenderer::Init(const std::string& blobPath) {
     std::lock_guard<std::mutex> lock(mutex_);
 
+    // Resolve relative paths against the executable directory (not the working directory)
+    std::filesystem::path resolved(blobPath);
+    if (resolved.is_relative()) {
+        wchar_t exePath[MAX_PATH] = {};
+        const DWORD n = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            resolved = std::filesystem::path(exePath).parent_path() / resolved;
+        }
+    }
+
     // Read the blob file
-    std::ifstream file(blobPath, std::ios::binary | std::ios::ate);
+    std::ifstream file(resolved, std::ios::binary | std::ios::ate);
     if (!file.is_open()) return false;
 
     const auto size = file.tellg();

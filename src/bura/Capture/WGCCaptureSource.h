@@ -46,6 +46,8 @@ private:
     std::unique_ptr<WinRTState> winrt_;
 
     std::atomic<bool> isConnected_{false};
+    int poolWidth_{0};   // current frame pool size (winrt types are kept out of this header)
+    int poolHeight_{0};
     int offsetX_{0};
     int offsetY_{0};
     uint32_t monitorWidth_{0};

@@ -122,8 +122,19 @@ bool CaptureCardSource::Initialize(const config::RemoteConfig& config) {
     AllocateFrameBuffer(outputSize, outputSize);
 
     // Pre-calculate crop offsets for hot path performance
-    cropX_ = (captureWidth_ - frameWidth_) / 2;
-    cropY_ = (captureHeight_ - frameHeight_) / 2;
+    // The output stays capture.size (aim math is centered on it). When the video is smaller, only the
+    // available area is copied, centered, and the rest stays black. NV12 needs even dimensions.
+    copyWidth_ = std::min(frameWidth_, captureWidth_) & ~1;
+    copyHeight_ = std::min(frameHeight_, captureHeight_) & ~1;
+    padX_ = (frameWidth_ - copyWidth_) / 2;
+    padY_ = (frameHeight_ - copyHeight_) / 2;
+    cropX_ = (captureWidth_ - copyWidth_) / 2;
+    cropY_ = (captureHeight_ - copyHeight_) / 2;
+    reusableMat_.setTo(cv::Scalar::all(0));
+    if (copyWidth_ < frameWidth_ || copyHeight_ < frameHeight_) {
+        logger_.warn("CaptureCard: capture size {} exceeds video {}x{}, padding with black",
+                     frameWidth_, captureWidth_, captureHeight_);
+    }
     uvOffset_ = captureWidth_ * captureHeight_ + (cropY_ / 2) * captureWidth_ + (cropX_ & ~1);
 
     // Validate JPEG decoder for MJPEG mode
@@ -364,15 +375,16 @@ void CaptureCardSource::CleanupCaptureDevice() {
 
 bool CaptureCardSource::ProcessNV12Frame(BYTE* data) {
     // Wrap NV12 planes with Mat headers (zero-copy)
-    cv::Mat yPlane(frameHeight_, frameWidth_, CV_8UC1,
+    cv::Mat yPlane(copyHeight_, copyWidth_, CV_8UC1,
                    data + cropY_ * captureWidth_ + cropX_,
                    captureWidth_);
 
-    cv::Mat uvPlane(frameHeight_ >> 1, frameWidth_ >> 1, CV_8UC2,
+    cv::Mat uvPlane(copyHeight_ >> 1, copyWidth_ >> 1, CV_8UC2,
                     data + uvOffset_,
                     captureWidth_);
 
-    cv::cvtColorTwoPlane(yPlane, uvPlane, reusableMat_, cv::COLOR_YUV2RGB_NV12);
+    cv::Mat target = reusableMat_(cv::Rect(padX_, padY_, copyWidth_, copyHeight_));
+    cv::cvtColorTwoPlane(yPlane, uvPlane, target, cv::COLOR_YUV2RGB_NV12);
 
     return true;
 }
@@ -380,12 +392,17 @@ bool CaptureCardSource::ProcessNV12Frame(BYTE* data) {
 bool CaptureCardSource::ProcessMJPEGFrame(BYTE* data, DWORD dataSize) {
     // Lossless crop on compressed JPEG then decode only the cropped region
     // For 1920x1080 -> 640x640: decodes ~640x656 instead of 1920x1080 (~5x fewer pixels)
-    if (!jpegDecoder_.DecodeCropped(data, dataSize, rgbBuffer_.get(),
-                                    frameWidth_, frameHeight_,
+    const bool padded = copyWidth_ != frameWidth_ || copyHeight_ != frameHeight_;
+    if (padded) { padMat_.create(copyHeight_, copyWidth_, CV_8UC3); }
+
+    if (!jpegDecoder_.DecodeCropped(data, dataSize, padded ? padMat_.data : rgbBuffer_.get(),
+                                    copyWidth_, copyHeight_,
                                     captureWidth_, captureHeight_)) {
         logger_.error("Failed to decode MJPEG frame: {}", jpegDecoder_.GetLastError());
         return false;
     }
+
+    if (padded) { padMat_.copyTo(reusableMat_(cv::Rect(padX_, padY_, copyWidth_, copyHeight_))); }
 
     return true;
 }

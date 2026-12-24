@@ -31,6 +31,7 @@ namespace capture {
     private:
         bool InitializeFFmpeg();
         void CleanupFFmpeg();
+        static int InterruptCallback(void* opaque);  // AVIOInterruptCB: non-zero aborts blocking I/O
         bool ProcessFrame(const uint8_t* jpegData, size_t jpegSize);
 
     private:

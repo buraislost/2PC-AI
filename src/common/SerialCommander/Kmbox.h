@@ -103,7 +103,8 @@ private:
     void ProcessBinaryData(const std::vector<uint8_t>& data);
     void HandleButtonMask(uint8_t mask);
     std::string ProcessEcho(const std::string& echo);
-    void ProcessCommandQueue();
+    // fromCompletion is true when called from the completion handler of the operation in flight.
+    void ProcessCommandQueue(bool fromCompletion = false);
     // Remove queued commands whose single Write item starts with `prefix`.
     // Must be called with queue_mutex_ held. Stale promises are fulfilled.
     void RemoveStaleCommands(const std::string& prefix);
@@ -160,7 +161,8 @@ private:
 
     // Serial communication
     std::queue<Command> command_queue_;
-    std::mutex queue_mutex_; // Protects command_queue_
+    std::mutex queue_mutex_; // Protects command_queue_ and queue_busy_
+    bool queue_busy_ = false; // A write or sleep is outstanding; only its completion handler chains the next item
     boost::asio::streambuf read_buffer_;
     std::thread listener_thread_;
     std::atomic<bool> running_{false};

@@ -312,7 +312,6 @@ struct ABCurves {
     std::string blob_path = "renderer_global_h80.bin";
     int32_t observe_ticks = 256;
     float strength = 1.0f;
-    int32_t tick_rate_us = 1000;
     bool dodge_humanize = false;
 
     bool operator==(const ABCurves&) const = default;

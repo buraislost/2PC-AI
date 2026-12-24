@@ -64,6 +64,11 @@ namespace capture {
         int cropX_{0};
         int cropY_{0};
         int uvOffset_{0};
+        int copyWidth_{0};   // video area copied into the output (<= capture.size)
+        int copyHeight_{0};
+        int padX_{0};        // where that area lands in the output
+        int padY_{0};
+        cv::Mat padMat_;     // MJPEG scratch buffer when padding
 
         // Media Foundation components
         ComPtr<IMFMediaSource> mediaSource_;

@@ -29,7 +29,6 @@ struct ABCurvesConfig {
     std::string blob_path = "renderer_global_h80.bin";
     int   observe_ticks   = 256;    // raw ticks fed before first event
     float strength        = 1.0f;   // 0.0 = bypass, 1.0 = full humanization
-    int   tick_rate_us    = 1000;   // microseconds per step tick
 
     bool operator==(const ABCurvesConfig&) const = default;
 };
@@ -47,6 +46,8 @@ public:
     // Load the blob file. Returns false on failure (file missing / wrong size).
     bool Init(const std::string& blobPath);
     bool IsReady() const { return ready_; }
+    // Drop the loaded blob (e.g. before loading a different file).
+    void Unload() { std::lock_guard<std::mutex> lock(mutex_); ready_ = false; observeCount_ = 0; }
 
     // Feed a raw mouse observation (call during idle / normal mouse use).
     // Must feed observe_ticks before humanization produces meaningful output.
