@@ -78,9 +78,9 @@ void KmBoxDevice::disconnect() {
     }
 
     // Release any masks so the physical keyboard/mouse is not left blocked
-    try {
-        kmNet_unmask_all();
-    } catch (...) {}
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (kmNet_unmask_all() == 0) break;
+    }
 
     connected_ = false;
     connectionData_->initialized = false;
@@ -212,6 +212,8 @@ void KmBoxDevice::pressAndReleaseKey(int virtualKey, int holdTimeMs) {
 void KmBoxDevice::enableMonitoring(short port) {
     checkConnection();
     int result = kmNet_monitor(port);
+    // The device may already be streaming even though the local listener failed (port in use)
+    if (result != 0) kmNet_monitor(0);
     handleError(result, "enableMonitoring");
 
     connectionData_->monitoring = true;

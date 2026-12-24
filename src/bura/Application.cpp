@@ -30,8 +30,14 @@ Application::Application(spdlog::logger& logger,
       preview_(std::make_unique<Preview>()) {}
 
 Application::~Application() {
+    // Unhook first: this thread stops pumping messages while it joins, which would stall system-wide input
+    CleanupKeyboardHook();
     Stop();
     if (applyThread_.joinable()) applyThread_.join();
+    if (!backgroundManager_) return;
+    // Device callbacks point into this object, LogicManager and KeyWatcher: stop them while all are alive
+    if (auto logic = backgroundManager_->GetLogicManager()) logic->Stop();
+    if (auto km = backgroundManager_->GetKm()) km->Shutdown();
 }
 
 bool Application::Start() {

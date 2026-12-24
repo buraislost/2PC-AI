@@ -1,13 +1,16 @@
 #ifndef KM_H
 #define KM_H
 
-#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <shared_mutex>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -24,9 +27,13 @@
 class Km {
 public:
     explicit Km(spdlog::logger& logger);
+    ~Km();
 
     // Connects (or reconnects) the device. Throws when the device can't be opened.
     void Initialize(config::Commander commanderConfig);
+    // Disconnects the device and joins its monitor thread, so no registered callback
+    // runs afterwards. Idempotent. Must not be called from a device callback.
+    void Shutdown();
     bool IsConnected() const;
 
     void Move(cv::Point point);
@@ -53,9 +60,26 @@ public:
 private:
     void AttachCallbacks();  // requires deviceMutex_ held exclusively
 
-    // Runs a command on net_ (requires deviceMutex_ held). A failed command is
-    // logged and dropped so a timeout can't take down the calling thread.
-    void RunNet(const char* operation, const std::function<void(KmBoxDevice&)>& command);
+    void DisconnectDevice(); // requires initMutex_ held
+
+    // What the network device should currently hold, whether or not it confirmed it
+    struct NetState {
+        bool maskX = false;
+        bool maskY = false;
+        std::set<KmBoxDevice::MouseButton> maskedButtons;
+        std::set<int> maskedKeys;
+        bool leftDown = false;
+        bool rightDown = false;
+    };
+
+    // Applies update to netState_ and runs command on net_ (requires deviceMutex_ held).
+    // A failure is logged, not thrown, so a timeout can't take down the calling thread;
+    // the recovery thread resends the state. Pass no update for commands without state.
+    void RunNet(const char* operation, const std::function<void(NetState&)>& update,
+                const std::function<void(KmBoxDevice&)>& command);
+    void OnNetFailure(const char* operation, const KmBoxException& e);  // requires netMutex_ held
+    void ResyncNet();                                                   // requires deviceMutex_ and netMutex_ held
+    void NetRecoveryLoop();
 
     spdlog::logger& logger_;
     config::Commander config_;
@@ -67,8 +91,15 @@ private:
     std::unique_ptr<KmBoxDevice> net_;      // network mode
     std::unique_ptr<MediusDevice> medius_;  // Medius firmware mode
 
-    std::atomic<int64_t> lastNetErrorMs_{0};       // rate limits the network error log
-    std::atomic<bool> netReleaseAttempted_{false};  // one button release per outage
+    // Network command state. Lock order: deviceMutex_, then netMutex_.
+    std::mutex netMutex_;
+    std::condition_variable netRecoveryCv_;
+    NetState netState_;
+    bool netResyncPending_ = false;
+    int netFailures_ = 0;         // consecutive failed commands
+    int64_t lastNetErrorMs_ = 0;  // rate limits the network error log
+    bool stopNetRecovery_ = false;
+    std::thread netRecoveryThread_;
 
     std::mutex callbackMutex_;
     std::vector<StateChangeCallback> buttonCallbacks_;
